@@ -8,8 +8,10 @@ import {
 import { ActivityLogItem, Group, Transaction } from '../types';
 import {
   CATEGORIES,
+  formatActorNameInGroup,
   formatCurrency,
   formatPersianDateTime,
+  stripDiscriminatorTag,
 } from '../utils/formatters';
 import { canMemberModifyTransaction } from '../utils/financeEngine';
 
@@ -88,12 +90,19 @@ export const HistoryAndTrashView: React.FC<HistoryAndTrashViewProps> = ({
                 <div className="space-y-1">
                   <div className="text-sm text-slate-900 dark:text-slate-100">
                     <span className="font-bold text-teal-700 dark:text-teal-400">
-                      {log.actorName}
-                      {log.actorTag ? ` #${log.actorTag}` : ''}
+                      {formatActorNameInGroup(
+                        log.actorName,
+                        log.actorTag,
+                        group.members
+                      )}
                     </span>{' '}
-                    — <span className="font-semibold">«{log.targetTitle}»</span>:{' '}
+                    —{' '}
+                    <span className="font-semibold">
+                      «{stripDiscriminatorTag(log.targetTitle)}»
+                    </span>
+                    :{' '}
                     <span className="text-slate-600 dark:text-slate-300">
-                      {log.description}
+                      {stripDiscriminatorTag(log.description)}
                     </span>
                   </div>
 

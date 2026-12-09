@@ -364,7 +364,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                 <span>اشتراک‌گذاری و اعضای گروه (وضعیت اتصال هویت)</span>
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                اعضای جدید ابتدا به صورت «⚪ آفلاین» ثبت می‌شوند تا زمانی که با کد دعوت وارد شده و جایگاه خود را متصل («🟢 متصل + #تگ») کنند.
+                اعضای جدید ابتدا به صورت «⚪ آفلاین» ثبت می‌شوند تا زمانی که با کد دعوت وارد شده و جایگاه خود را متصل («🟢 متصل») کنند.
               </p>
             </div>
 
@@ -381,8 +381,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                 const isClaimed = Boolean(m.linkedUserId);
                 const displayLabel = formatMemberDisplayName(
                   m,
-                  group.members,
-                  true
+                  group.members
                 );
 
                 return (
@@ -402,7 +401,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                         </span>
                         {isClaimed ? (
                           <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                            🟢 متصل (#{m.linkedUserTag || 'USER'})
+                            🟢 متصل
                           </span>
                         ) : (
                           <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -720,10 +719,10 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                 <Unlock className="w-4 h-4 text-teal-600 shrink-0 mt-0.5" />
                 <div>
                   <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                    همه اعضا می‌توانند اضافه و ویرایش کنند
+                    دسترسی آزاد (همه اعضا می‌توانند اضافه و ویرایش کنند)
                   </div>
                   <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                    سبک باز Tricount — مناسب سفرهای دوستانه با اعتماد کامل.
+                    حالت مشارکتی آزاد — مناسب سفرهای دوستانه با اعتماد کامل بین اعضا.
                   </div>
                 </div>
               </button>

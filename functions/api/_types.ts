@@ -11,7 +11,7 @@ export interface D1Database {
 }
 
 export interface Env {
-  DB: D1Database;
+  DB?: D1Database;
 }
 
 export interface PagesContext<Params extends Record<string, string> = Record<string, string>> {
@@ -32,4 +32,144 @@ export function jsonResponse(data: unknown, status = 200): Response {
       'Cache-Control': 'no-store',
     },
   });
+}
+
+let schemaInitialized = false;
+
+/**
+ * Automatically ensures all Cloudflare D1 tables exist before executing queries,
+ * preventing table-not-found or schema mismatch errors on freshly bound D1 databases.
+ */
+export async function ensureD1Schema(db: D1Database): Promise<void> {
+  if (schemaInitialized) return;
+  await db.batch([
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS users (
+        user_id TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        tag TEXT NOT NULL,
+        avatar_color TEXT NOT NULL DEFAULT '#0d9488',
+        muted_group_ids TEXT NOT NULL DEFAULT '[]',
+        browser_notifications_enabled INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      )
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS groups (
+        id TEXT PRIMARY KEY,
+        invite_code TEXT NOT NULL UNIQUE,
+        name TEXT NOT NULL,
+        description TEXT,
+        type TEXT NOT NULL,
+        base_currency TEXT NOT NULL DEFAULT 'IRT',
+        permission_mode TEXT NOT NULL DEFAULT 'open',
+        default_split_method TEXT NOT NULL DEFAULT 'equal',
+        creator_user_id TEXT NOT NULL,
+        is_archived INTEGER NOT NULL DEFAULT 0,
+        archived_at TEXT,
+        created_at TEXT NOT NULL
+      )
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS participants (
+        id TEXT NOT NULL,
+        group_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        linked_user_id TEXT,
+        linked_user_tag TEXT,
+        avatar_color TEXT,
+        is_admin INTEGER NOT NULL DEFAULT 0,
+        is_archived INTEGER NOT NULL DEFAULT 0,
+        default_percentage REAL NOT NULL DEFAULT 0,
+        default_shares REAL NOT NULL DEFAULT 1,
+        PRIMARY KEY (id, group_id)
+      )
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS expenses (
+        id TEXT PRIMARY KEY,
+        group_id TEXT NOT NULL,
+        type TEXT NOT NULL,
+        title TEXT NOT NULL,
+        category TEXT NOT NULL,
+        amount REAL NOT NULL,
+        currency TEXT NOT NULL,
+        exchange_rate REAL NOT NULL DEFAULT 1,
+        base_amount REAL NOT NULL,
+        date TEXT NOT NULL,
+        persian_month_key TEXT,
+        payers_json TEXT NOT NULL,
+        split_method TEXT NOT NULL,
+        note TEXT,
+        created_by_member_id TEXT NOT NULL,
+        created_by_user_id TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT,
+        is_deleted INTEGER NOT NULL DEFAULT 0,
+        deleted_at TEXT,
+        deleted_by_member_id TEXT,
+        recurring_template_id TEXT
+      )
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS expense_splits (
+        expense_id TEXT NOT NULL,
+        group_id TEXT NOT NULL,
+        member_id TEXT NOT NULL,
+        amount REAL NOT NULL,
+        percentage REAL,
+        shares REAL,
+        PRIMARY KEY (expense_id, member_id)
+      )
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS recurring_expenses (
+        id TEXT PRIMARY KEY,
+        group_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        category TEXT NOT NULL,
+        amount REAL NOT NULL,
+        currency TEXT NOT NULL,
+        payer_member_id TEXT NOT NULL,
+        split_method TEXT NOT NULL,
+        day_of_month INTEGER NOT NULL DEFAULT 1,
+        last_generated_month_key TEXT
+      )
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS activity_logs (
+        id TEXT PRIMARY KEY,
+        group_id TEXT NOT NULL,
+        actor_member_id TEXT NOT NULL,
+        actor_user_id TEXT,
+        actor_name TEXT NOT NULL,
+        actor_tag TEXT,
+        action_type TEXT NOT NULL,
+        target_title TEXT NOT NULL,
+        old_amount_base REAL,
+        new_amount_base REAL,
+        currency TEXT,
+        description TEXT NOT NULL,
+        timestamp TEXT NOT NULL
+      )
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS notifications (
+        id TEXT PRIMARY KEY,
+        recipient_user_id TEXT NOT NULL,
+        group_id TEXT NOT NULL,
+        group_name TEXT NOT NULL,
+        transaction_id TEXT,
+        actor_user_id TEXT NOT NULL,
+        actor_name TEXT NOT NULL,
+        actor_tag TEXT NOT NULL,
+        event_type TEXT NOT NULL,
+        title TEXT NOT NULL,
+        message TEXT NOT NULL,
+        is_read INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL
+      )
+    `),
+  ]);
+  schemaInitialized = true;
 }

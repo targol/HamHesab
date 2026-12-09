@@ -10,7 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import { AppNotification, Group, UserProfile } from '../types';
-import { formatPersianDateTime } from '../utils/formatters';
+import { formatPersianDateTime, stripDiscriminatorTag } from '../utils/formatters';
 
 interface NotificationCenterPopoverProps {
   isOpen: boolean;
@@ -55,7 +55,7 @@ export const NotificationCenterPopover: React.FC<
           <div className="flex items-center gap-2">
             <Bell className="w-4 h-4 text-teal-600 dark:text-teal-400" />
             <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              مرکز اعلان‌های رویداد ({currentUser.displayName} #{currentUser.tag})
+              مرکز اعلان‌های رویداد ({currentUser.displayName})
             </h3>
           </div>
 
@@ -160,7 +160,7 @@ export const NotificationCenterPopover: React.FC<
                     )}
                   </div>
                   <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                    {notif.message}
+                    {stripDiscriminatorTag(notif.message)}
                   </p>
                   <div className="flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500">
                     <span>گروه: {notif.groupName}</span>

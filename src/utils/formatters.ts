@@ -145,24 +145,51 @@ export function formatPersianDateTime(iso: string): string {
 }
 
 /**
+ * Strips any `#1234` discriminator tag from a display string.
+ */
+export function stripDiscriminatorTag(text: string): string {
+  if (!text) return '';
+  return text.replace(/\s*#\d{4}\b/g, '').trim();
+}
+
+/**
  * Smart Duplicate-Name Disambiguation Helper:
- * Displays clean name normally, and automatically appends `#tag` whenever
- * two participants in the same group share the same display name, or when `alwaysShowTag` is true.
+ * Displays ONLY the clean `displayName` everywhere.
+ * Automatically appends `#tag` ONLY if two or more participants inside the
+ * exact same group share the identical `displayName`.
  */
 export function formatMemberDisplayName(
   member: Member | undefined,
-  allGroupMembers: Member[],
-  alwaysShowTag = false
+  allGroupMembers: Member[]
 ): string {
   if (!member) return 'عضو';
-  const normalized = member.name.trim();
+  const cleanName = stripDiscriminatorTag(member.name);
   const hasDuplicateNameInGroup =
-    allGroupMembers.filter((m) => m.name.trim() === normalized).length > 1;
+    allGroupMembers.filter((m) => stripDiscriminatorTag(m.name) === cleanName).length > 1;
 
-  if ((hasDuplicateNameInGroup || alwaysShowTag) && member.linkedUserTag) {
-    return `${member.name} #${member.linkedUserTag}`;
+  if (hasDuplicateNameInGroup && member.linkedUserTag) {
+    return `${cleanName} #${member.linkedUserTag}`;
   }
-  return member.name;
+  return cleanName;
+}
+
+/**
+ * Formats an actor's name in activity logs or notifications:
+ * Shows ONLY the clean name unless two participants in the same group share that exact name.
+ */
+export function formatActorNameInGroup(
+  actorName: string,
+  actorTag: string | undefined,
+  allGroupMembers: Member[] = []
+): string {
+  const cleanName = stripDiscriminatorTag(actorName || 'کاربر');
+  const hasDuplicateNameInGroup =
+    allGroupMembers.filter((m) => stripDiscriminatorTag(m.name) === cleanName).length > 1;
+
+  if (hasDuplicateNameInGroup && actorTag) {
+    return `${cleanName} #${actorTag}`;
+  }
+  return cleanName;
 }
 
 export function generateDiscriminatorTag(): string {

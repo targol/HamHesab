@@ -141,13 +141,7 @@ export const JoinGroupByInviteModal: React.FC<JoinGroupByInviteModalProps> = ({
               هویت شما هنگام اتصال:
             </span>
             <span className="font-bold text-slate-900 dark:text-slate-100">
-              {currentUser.displayName}{' '}
-              <span
-                className="font-mono text-teal-700 dark:text-teal-400"
-                dir="ltr"
-              >
-                #{currentUser.tag}
-              </span>
+              {currentUser.displayName}
             </span>
           </div>
 
@@ -278,12 +272,11 @@ export const JoinGroupByInviteModal: React.FC<JoinGroupByInviteModalProps> = ({
                     <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
                       <UserPlus className="w-4 h-4 text-teal-600" />
                       <span>
-                        پیوستن به عنوان عضو جدید با نام «{currentUser.displayName} #
-                        {currentUser.tag}»
+                        پیوستن به عنوان عضو جدید با نام «{currentUser.displayName}»
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                      یک جایگاه جدید با نام و تگ شما به لیست اعضای این گروه اضافه می‌شود.
+                      یک جایگاه جدید با نام شما به لیست اعضای این گروه اضافه می‌شود.
                     </p>
                   </div>
                 </div>

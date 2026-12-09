@@ -72,6 +72,44 @@ type ActiveTab =
   | 'history'
   | 'settings';
 
+const GROUP_TABS: {
+  id: ActiveTab;
+  label: string;
+  shortLabel: string;
+  icon: React.FC<{ className?: string }>;
+}[] = [
+  {
+    id: 'transactions',
+    label: 'تراکنش‌ها',
+    shortLabel: 'تراکنش‌ها',
+    icon: Receipt,
+  },
+  {
+    id: 'balances',
+    label: 'تراز و تسویه',
+    shortLabel: 'تراز و تسویه',
+    icon: Scale,
+  },
+  {
+    id: 'analytics',
+    label: 'گزارش و قبوض',
+    shortLabel: 'گزارش و قبوض',
+    icon: PieChart,
+  },
+  {
+    id: 'history',
+    label: 'تاریخچه و زباله',
+    shortLabel: 'تاریخچه و زباله',
+    icon: History,
+  },
+  {
+    id: 'settings',
+    label: 'اشتراک و تنظیمات',
+    shortLabel: 'اشتراک و تنظیمات',
+    icon: Settings,
+  },
+];
+
 export default function App() {
   const [db, setDb] = useState<AppDatabase | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('transactions');
@@ -107,7 +145,10 @@ export default function App() {
     'all'
   );
   const [persianMonthFilter, setPersianMonthFilter] = useState<string>('all');
-  const [toastText, setToastText] = useState<string | null>(null);
+  const [toastInfo, setToastInfo] = useState<{
+    text: string;
+    isError?: boolean;
+  } | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -135,9 +176,9 @@ export default function App() {
     });
   }, []);
 
-  const showToast = (msg: string) => {
-    setToastText(msg);
-    setTimeout(() => setToastText(null), 3500);
+  const showToast = (text: string, isError = false) => {
+    setToastInfo({ text, isError });
+    setTimeout(() => setToastInfo(null), 4000);
   };
 
   const persistDb = async (nextDb: AppDatabase) => {
@@ -146,8 +187,12 @@ export default function App() {
   };
 
   const currentUser: UserProfile | undefined = useMemo(() => {
-    if (!db || !db.currentUserId) return undefined;
-    return db.users.find((u) => u.userId === db.currentUserId);
+    if (!db) return undefined;
+    if (db.currentUserId) {
+      const found = db.users.find((u) => u.userId === db.currentUserId);
+      if (found) return found;
+    }
+    return db.users[0];
   }, [db]);
 
   // Auto-polling from Cloudflare D1 every 20 seconds and on window focus
@@ -174,17 +219,21 @@ export default function App() {
     };
   }, [currentUser, refreshFromCloud]);
 
-  // Strict Group Isolation: User ONLY sees groups where their userId is linked as a member
+  // Strict Group Isolation: User ONLY sees groups where their userId is linked as a member or creator
   const allUserGroups: Group[] = useMemo(() => {
     if (!db || !currentUser) return [];
     return db.groups
-      .filter((g) =>
-        g.members.some((m) => m.linkedUserId === currentUser.userId)
-      )
-      .map((g) => {
-        const mySlot = g.members.find(
+      .filter((g) => {
+        const isLinkedMember = g.members.some(
           (m) => m.linkedUserId === currentUser.userId
         );
+        const isCreator = g.creatorUserId === currentUser.userId;
+        return isLinkedMember || isCreator;
+      })
+      .map((g) => {
+        const mySlot =
+          g.members.find((m) => m.linkedUserId === currentUser.userId) ||
+          g.members[0];
         return mySlot ? { ...g, activeMemberId: mySlot.id } : g;
       });
   }, [db, currentUser]);
@@ -370,23 +419,68 @@ export default function App() {
     };
 
     await persistDb(nextDb);
-    await storageService.syncUserProfile(updatedUser);
+    const syncRes = await storageService.syncUserProfile(updatedUser);
 
     if (isRestored) {
-      // Reload any groups belonging to this restored userId from Cloudflare D1
       const synced = await storageService.loadDatabase();
       setDb(synced);
-      showToast(
-        `پروفایل «${updatedUser.displayName} #${updatedUser.tag}» با موفقیت بازیابی شد.`
-      );
+      showToast(`پروفایل «${updatedUser.displayName}» با موفقیت بازیابی شد.`);
+    } else if (!syncRes.ok && syncRes.error) {
+      showToast(syncRes.error, true);
     } else {
-      showToast(
-        `پروفایل «${updatedUser.displayName} #${updatedUser.tag}» ذخیره شد.`
-      );
+      showToast(`پروفایل «${updatedUser.displayName}» ذخیره شد.`);
     }
 
     if (urlInviteCode) {
       setIsJoinInviteModalOpen(true);
+    }
+  };
+
+  // Create New Group (Frontend + Cloudflare D1 `/api/groups` with localStorage fallback)
+  const handleCreateNewGroup = async (newGroup: Group) => {
+    if (!currentUser) return;
+
+    const log: ActivityLogItem = {
+      id: `log-${Date.now()}`,
+      groupId: newGroup.id,
+      actorMemberId: newGroup.activeMemberId,
+      actorUserId: currentUser.userId,
+      actorName: currentUser.displayName,
+      actorTag: currentUser.tag,
+      actionType: 'settings_change',
+      targetTitle: newGroup.name,
+      description: `گروه جدید «${newGroup.name}» را با کد دعوت ${newGroup.inviteCode} ایجاد کرد.`,
+      timestamp: new Date().toISOString(),
+    };
+
+    // Immediately switch to active groups, set transactions tab, update groups list, and auto-select the newly created group
+    setGroupScopeTab('active');
+    setActiveTab('transactions');
+    setIsNewGroupModalOpen(false);
+
+    const nextDb: AppDatabase = {
+      ...db,
+      groups: [newGroup, ...db.groups.filter((g) => g.id !== newGroup.id)],
+      selectedGroupId: newGroup.id,
+      activityLogs: [log, ...db.activityLogs],
+    };
+    await persistDb(nextDb);
+
+    const cloudRes = await storageService.createGroupInCloud(
+      newGroup,
+      currentUser,
+      log
+    );
+
+    if (!cloudRes.ok && cloudRes.error) {
+      showToast(
+        `${cloudRes.error} (گروه در حافظه دستگاه ذخیره شد)`,
+        true
+      );
+    } else {
+      showToast(
+        `گروه «${newGroup.name}» ساخته شد! کد دعوت: ${newGroup.inviteCode}`
+      );
     }
   };
 
@@ -403,7 +497,8 @@ export default function App() {
     );
     if (alreadyLinkedSlot) {
       setGroupScopeTab(targetGroup.isArchived ? 'archived' : 'active');
-      persistDb({ ...db, selectedGroupId: targetGroup.id });
+      setActiveTab('transactions');
+      await persistDb({ ...db, selectedGroupId: targetGroup.id });
       showToast(`وارد گروه «${targetGroup.name}» شدید.`);
       return;
     }
@@ -450,7 +545,7 @@ export default function App() {
     const log = createLogItem(
       updatedGroup.id,
       'member_join',
-      `${currentUser.displayName} #${currentUser.tag}`,
+      currentUser.displayName,
       mode === 'claim_existing'
         ? 'با کد دعوت وارد گروه شد و جایگاه خود را به حساب کاربری متصل کرد.'
         : 'با کد دعوت به عنوان عضو جدید به گروه پیوست.'
@@ -463,7 +558,7 @@ export default function App() {
         actor: currentUser,
         eventType: 'member_joined',
         title: `پیوستن عضو جدید به «${updatedGroup.name}»`,
-        message: `${currentUser.displayName} #${currentUser.tag} با کد دعوت به گروه متصل شد.`,
+        message: `${currentUser.displayName} با کد دعوت به گروه متصل شد.`,
       }
     );
 
@@ -471,6 +566,9 @@ export default function App() {
     const nextGroups = groupExistsLocally
       ? db.groups.map((g) => (g.id === updatedGroup.id ? updatedGroup : g))
       : [updatedGroup, ...db.groups];
+
+    setGroupScopeTab(updatedGroup.isArchived ? 'archived' : 'active');
+    setActiveTab('transactions');
 
     await persistDb({
       ...db,
@@ -480,7 +578,7 @@ export default function App() {
       notifications: [...newNotifs, ...(db.notifications || [])],
     });
 
-    await storageService.joinGroupInCloud(
+    const cloudRes = await storageService.joinGroupInCloud(
       updatedGroup.id,
       currentUser,
       mode,
@@ -490,10 +588,13 @@ export default function App() {
       newNotifs
     );
 
-    setGroupScopeTab(updatedGroup.isArchived ? 'archived' : 'active');
-    showToast(
-      `هویت شما («${currentUser.displayName} #${currentUser.tag}») به گروه «${updatedGroup.name}» متصل شد!`
-    );
+    if (!cloudRes.ok && cloudRes.error) {
+      showToast(cloudRes.error, true);
+    } else {
+      showToast(
+        `هویت شما («${currentUser.displayName}») به گروه «${updatedGroup.name}» متصل شد!`
+      );
+    }
   };
 
   // Archive / Unarchive Group (Read-Only mode)
@@ -522,7 +623,7 @@ export default function App() {
           actor: currentUser,
           eventType: 'group_archived',
           title: `آرشیو شدن گروه «${group.name}»`,
-          message: `${currentUser.displayName} #${currentUser.tag} گروه «${group.name}» را به حالت آرشیو (فقط‌خواندنی) منتقل کرد.`,
+          message: `${currentUser.displayName} گروه «${group.name}» را به حالت آرشیو (فقط‌خواندنی) منتقل کرد.`,
         })
       : [];
 
@@ -533,20 +634,28 @@ export default function App() {
       notifications: [...newNotifs, ...(db.notifications || [])],
     });
 
-    await storageService.updateGroupInCloud(updatedGroup, log, newNotifs);
-    setGroupScopeTab(nextArchived ? 'archived' : 'active');
-    showToast(
-      nextArchived
-        ? `گروه «${group.name}» به بخش آرشیوشده‌ها (فقط‌خواندنی) منتقل شد.`
-        : `گروه «${group.name}» مجدداً فعال شد.`
+    const cloudRes = await storageService.updateGroupInCloud(
+      updatedGroup,
+      log,
+      newNotifs
     );
+    setGroupScopeTab(nextArchived ? 'archived' : 'active');
+    if (!cloudRes.ok && cloudRes.error) {
+      showToast(cloudRes.error, true);
+    } else {
+      showToast(
+        nextArchived
+          ? `گروه «${group.name}» به بخش آرشیوشده‌ها (فقط‌خواندنی) منتقل شد.`
+          : `گروه «${group.name}» مجدداً فعال شد.`
+      );
+    }
   };
 
   // Leave Group (Unlink non-creator userId while preserving historical expense integrity)
   const handleLeaveGroup = async (group: Group) => {
     if (!currentUser) return;
     if (group.creatorUserId === currentUser.userId) {
-      showToast('سازنده گروه نمی‌تواند از گروه خارج شود.');
+      showToast('سازنده گروه نمی‌تواند از گروه خارج شود.', true);
       return;
     }
 
@@ -563,14 +672,15 @@ export default function App() {
     const log = createLogItem(
       group.id,
       'member_leave',
-      `${currentUser.displayName} #${currentUser.tag}`,
+      currentUser.displayName,
       'از گروه خارج شد (سوابق مالی حفظ گردید).'
     );
 
     const remainingVisible = db.groups.filter(
       (g) =>
         g.id !== group.id &&
-        g.members.some((m) => m.linkedUserId === currentUser.userId)
+        (g.creatorUserId === currentUser.userId ||
+          g.members.some((m) => m.linkedUserId === currentUser.userId))
     );
 
     await persistDb({
@@ -588,8 +698,10 @@ export default function App() {
   const handlePermanentDeleteGroup = async (group: Group) => {
     if (!currentUser) return;
     const remainingGroups = db.groups.filter((g) => g.id !== group.id);
-    const remainingVisible = remainingGroups.filter((g) =>
-      g.members.some((m) => m.linkedUserId === currentUser.userId)
+    const remainingVisible = remainingGroups.filter(
+      (g) =>
+        g.creatorUserId === currentUser.userId ||
+        g.members.some((m) => m.linkedUserId === currentUser.userId)
     );
 
     await persistDb({
@@ -606,8 +718,17 @@ export default function App() {
       selectedGroupId: remainingVisible[0]?.id || '',
     });
 
-    await storageService.deleteGroupInCloud(group.id, currentUser.userId);
-    showToast(`گروه «${group.name}» و تمامی داده‌های آن به طور دائمی حذف شد.`);
+    const cloudRes = await storageService.deleteGroupInCloud(
+      group.id,
+      currentUser.userId
+    );
+    if (!cloudRes.ok && cloudRes.error) {
+      showToast(cloudRes.error, true);
+    } else {
+      showToast(
+        `گروه «${group.name}» و تمامی داده‌های آن به طور دائمی حذف شد.`
+      );
+    }
   };
 
   // Save (Create or Edit) Transaction + Trigger Event Notifications
@@ -622,7 +743,8 @@ export default function App() {
       if (!oldTx) return;
       if (!canMemberModifyTransaction(currentGroup, oldTx)) {
         showToast(
-          'فقط ثبت‌کننده هزینه یا مدیر گروه اجازه ویرایش این مورد را دارد.'
+          'فقط ثبت‌کننده هزینه یا مدیر گروه اجازه ویرایش این مورد را دارد.',
+          true
         );
         return;
       }
@@ -653,7 +775,7 @@ export default function App() {
           actor: currentUser,
           eventType: 'transaction_edited',
           title: `ویرایش هزینه در «${currentGroup.name}»`,
-          message: `${currentUser.displayName} #${currentUser.tag} تراکنش «${
+          message: `${currentUser.displayName} تراکنش «${
             updatedTx.title
           }» را به مبلغ ${formatCurrency(
             updatedTx.amount,
@@ -671,12 +793,19 @@ export default function App() {
         notifications: [...newNotifs, ...(db.notifications || [])],
       });
 
-      await storageService.updateExpenseInCloud(currentGroup.id, {
-        transaction: updatedTx,
-        log,
-        notifications: newNotifs,
-      });
-      showToast('تغییرات تراکنش ذخیره شد.');
+      const cloudRes = await storageService.updateExpenseInCloud(
+        currentGroup.id,
+        {
+          transaction: updatedTx,
+          log,
+          notifications: newNotifs,
+        }
+      );
+      if (!cloudRes.ok && cloudRes.error) {
+        showToast(cloudRes.error, true);
+      } else {
+        showToast('تغییرات تراکنش ذخیره شد.');
+      }
     } else {
       const newTx: Transaction = {
         ...txData,
@@ -719,7 +848,7 @@ export default function App() {
               : newTx.type === 'transfer'
               ? `ثبت تسویه حساب در «${currentGroup.name}»`
               : `ثبت درآمد مشترک در «${currentGroup.name}»`,
-          message: `${currentUser.displayName} #${currentUser.tag} مورد «${
+          message: `${currentUser.displayName} مورد «${
             newTx.title
           }» (${formatCurrency(newTx.amount, newTx.currency)}) را ثبت کرد.`,
           transactionId: newTx.id,
@@ -732,12 +861,19 @@ export default function App() {
         notifications: [...newNotifs, ...(db.notifications || [])],
       });
 
-      await storageService.createExpenseInCloud(currentGroup.id, {
-        transaction: newTx,
-        log,
-        notifications: newNotifs,
-      });
-      showToast('تراکنش جدید ثبت شد.');
+      const cloudRes = await storageService.createExpenseInCloud(
+        currentGroup.id,
+        {
+          transaction: newTx,
+          log,
+          notifications: newNotifs,
+        }
+      );
+      if (!cloudRes.ok && cloudRes.error) {
+        showToast(cloudRes.error, true);
+      } else {
+        showToast('تراکنش جدید ثبت شد.');
+      }
     }
   };
 
@@ -745,7 +881,10 @@ export default function App() {
   const handleSoftDeleteTransaction = async (tx: Transaction) => {
     if (!currentGroup || !currentUser || currentGroup.isArchived) return;
     if (!canMemberModifyTransaction(currentGroup, tx)) {
-      showToast('فقط ثبت‌کننده هزینه یا مدیر گروه اجازه حذف این مورد را دارد.');
+      showToast(
+        'فقط ثبت‌کننده هزینه یا مدیر گروه اجازه حذف این مورد را دارد.',
+        true
+      );
       return;
     }
 
@@ -771,7 +910,7 @@ export default function App() {
         actor: currentUser,
         eventType: 'transaction_deleted',
         title: `حذف هزینه در «${currentGroup.name}»`,
-        message: `${currentUser.displayName} #${currentUser.tag} تراکنش «${tx.title}» را به سطل زباله منتقل کرد.`,
+        message: `${currentUser.displayName} تراکنش «${tx.title}» را به سطل زباله منتقل کرد.`,
         transactionId: tx.id,
       });
 
@@ -896,7 +1035,7 @@ export default function App() {
         actor: currentUser,
         eventType: 'settlement_added',
         title: `ثبت تسویه حساب در «${currentGroup.name}»`,
-        message: `${currentUser.displayName} #${currentUser.tag} تسویه «${title}» (${formatCurrency(
+        message: `${currentUser.displayName} تسویه «${title}» (${formatCurrency(
           s.amountBase,
           currentGroup.baseCurrency
         )}) را ثبت کرد.`,
@@ -1005,7 +1144,7 @@ export default function App() {
         actor: currentUser,
         eventType: 'expense_added',
         title: `ثبت هزینه ماهانه در «${currentGroup.name}»`,
-        message: `${currentUser.displayName} #${currentUser.tag} هزینه تکراری «${tx.title}» را ثبت کرد.`,
+        message: `${currentUser.displayName} هزینه تکراری «${tx.title}» را ثبت کرد.`,
         transactionId: tx.id,
       });
 
@@ -1135,7 +1274,7 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col bg-stone-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-20 md:pb-10">
       {/* Top Navigation Bar — Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 flex items-center justify-between gap-8 px-4 sm:px-8 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-stone-200 dark:border-slate-800">
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-4 sm:gap-8 px-4 sm:px-8 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-stone-200 dark:border-slate-800">
         {/* Zone 1: Single text element brand wordmark */}
         <a
           href="#top"
@@ -1148,64 +1287,32 @@ export default function App() {
           هم‌حساب
         </a>
 
-        {/* Zone 2: 5 concise single-line text navigation links */}
-        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
-          <button
-            type="button"
-            onClick={() => setActiveTab('transactions')}
-            className={`py-1 transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'transactions'
-                ? 'text-teal-700 dark:text-teal-400 font-bold underline underline-offset-8 decoration-2'
-                : 'hover:text-slate-900 dark:hover:text-white'
-            }`}
+        {/* Zone 2: 5 concise single-line text navigation links — ONLY rendered when an active group is selected */}
+        {currentGroup ? (
+          <nav
+            aria-label="تب‌های مدیریت گروه"
+            className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300"
           >
-            تراکنش‌ها
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('balances')}
-            className={`py-1 transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'balances'
-                ? 'text-teal-700 dark:text-teal-400 font-bold underline underline-offset-8 decoration-2'
-                : 'hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            تراز و تسویه
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('analytics')}
-            className={`py-1 transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'analytics'
-                ? 'text-teal-700 dark:text-teal-400 font-bold underline underline-offset-8 decoration-2'
-                : 'hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            گزارش و قبوض
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('history')}
-            className={`py-1 transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'history'
-                ? 'text-teal-700 dark:text-teal-400 font-bold underline underline-offset-8 decoration-2'
-                : 'hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            تاریخچه و زباله
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('settings')}
-            className={`py-1 transition-colors whitespace-nowrap shrink-0 ${
-              activeTab === 'settings'
-                ? 'text-teal-700 dark:text-teal-400 font-bold underline underline-offset-8 decoration-2'
-                : 'hover:text-slate-900 dark:hover:text-white'
-            }`}
-          >
-            اشتراک و تنظیمات
-          </button>
-        </nav>
+            {GROUP_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  activeTab === tab.id
+                    ? 'text-teal-700 dark:text-teal-400 font-bold underline underline-offset-8 decoration-2'
+                    : 'hover:text-slate-900 dark:hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </nav>
+        ) : (
+          <div className="hidden md:block text-xs text-slate-400 dark:text-slate-500">
+            مدیریت دنگ سفر، دورهمی و هزینه‌های مشترک خانه
+          </div>
+        )}
 
         {/* Zone 3: 1 Primary Action Button */}
         <div className="flex items-center shrink-0">
@@ -1286,9 +1393,9 @@ export default function App() {
                 )}
                 <select
                   value={currentGroup.id}
-                  onChange={(e) =>
-                    persistDb({ ...db, selectedGroupId: e.target.value })
-                  }
+                  onChange={(e) => {
+                    persistDb({ ...db, selectedGroupId: e.target.value });
+                  }}
                   aria-label="انتخاب گروه"
                   className="min-h-[40px] px-3 py-1.5 rounded-xl bg-stone-100 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
                 >
@@ -1320,7 +1427,7 @@ export default function App() {
             </button>
           </div>
 
-          {/* Right side: PWA Install, User Identity Profile Button, Notification Bell & Theme */}
+          {/* Right side: PWA Install, Clean User Identity Profile Button (NO #tag), Notification Bell & Theme */}
           <div className="flex flex-wrap items-center gap-2">
             <PWAInstallButton />
 
@@ -1336,12 +1443,6 @@ export default function App() {
                   style={{ backgroundColor: currentUser.avatarColor }}
                 />
                 <span>{currentUser.displayName}</span>
-                <span
-                  className="font-mono text-teal-700 dark:text-teal-400"
-                  dir="ltr"
-                >
-                  #{currentUser.tag}
-                </span>
                 <User className="w-3.5 h-3.5 text-slate-400" />
               </button>
             )}
@@ -1374,30 +1475,27 @@ export default function App() {
                 <Moon className="w-4 h-4 text-slate-600" />
               )}
             </button>
-
-            {!storageService.isCloudflareD1Connected() && (
-              <span
-                className="text-[11px] text-slate-400 dark:text-slate-500 px-1.5"
-                title="در محیط پیش‌نمایش از حافظه محلی استفاده می‌شود؛ پس از استقرار روی Cloudflare Pages به صورت خودکار به دیتابیس D1 متصل خواهد شد"
-              >
-                پیش‌نمایش محلی
-              </span>
-            )}
           </div>
         </div>
       </div>
 
       {/* Toast Notification */}
-      {toastText && (
-        <div className="fixed bottom-20 md:bottom-6 left-4 right-4 sm:left-8 sm:right-auto z-50 max-w-md bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 px-4 py-3 rounded-xl shadow-lg text-xs font-semibold flex items-center justify-between">
-          <span>{toastText}</span>
+      {toastInfo && (
+        <div
+          className={`fixed bottom-20 md:bottom-6 left-4 right-4 sm:left-8 sm:right-auto z-50 max-w-md px-4 py-3 rounded-xl shadow-lg text-xs font-semibold flex items-center justify-between ${
+            toastInfo.isError
+              ? 'bg-rose-600 text-white'
+              : 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
+          }`}
+        >
+          <span>{toastInfo.text}</span>
         </div>
       )}
 
       {/* Main Content Container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-6 space-y-6">
         {!currentGroup ? (
-          /* Clean Production Welcome Empty State */
+          /* Clean Production Welcome Empty State / Groups Dashboard */
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-8 sm:p-12 text-center max-w-2xl mx-auto space-y-5 my-6">
             <Users className="w-12 h-12 text-teal-600 dark:text-teal-400 mx-auto" />
             <div className="space-y-2">
@@ -1405,7 +1503,7 @@ export default function App() {
                 {groupScopeTab === 'archived'
                   ? 'هیچ گروه آرشیوشده‌ای وجود ندارد'
                   : currentUser
-                  ? `خوش آمدید، ${currentUser.displayName} #${currentUser.tag}`
+                  ? `خوش آمدید، ${currentUser.displayName}`
                   : 'به هم‌حساب خوش آمدید'}
               </h1>
               <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed max-w-lg mx-auto">
@@ -1467,7 +1565,7 @@ export default function App() {
               </div>
             )}
 
-            {/* Group Header Info & 4-Column KPI Summary Row */}
+            {/* Group Header Info, Responsive In-Workspace Tab Switcher & KPI Summary Row */}
             <section className="space-y-4">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <div>
@@ -1488,8 +1586,7 @@ export default function App() {
                     <strong className="text-teal-700 dark:text-teal-400">
                       {formatMemberDisplayName(
                         activeMember,
-                        currentGroup.members,
-                        true
+                        currentGroup.members
                       )}
                     </strong>
                   </span>
@@ -1505,75 +1602,104 @@ export default function App() {
                 </div>
               </div>
 
-              {/* 4-Column Financial Summary Strip */}
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-                <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-stone-200 dark:border-slate-800">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
-                    مجموع کل هزینه‌های گروه
-                  </div>
-                  <div className="text-base sm:text-xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums mt-1">
-                    {formatCurrency(
-                      totalGroupExpenseBase,
-                      currentGroup.baseCurrency
-                    )}
-                  </div>
-                </div>
+              {/* Visible Group Section Tabs Bar (bound directly to activeTab & currentGroup) */}
+              <div
+                role="tablist"
+                aria-label="بخش‌های گروه"
+                className="flex items-center gap-1.5 p-1.5 bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 overflow-x-auto"
+              >
+                {GROUP_TABS.map((tab) => {
+                  const Icon = tab.icon;
+                  const isActive = activeTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      role="tab"
+                      aria-selected={isActive}
+                      type="button"
+                      onClick={() => setActiveTab(tab.id)}
+                      className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        isActive
+                          ? 'bg-teal-600 text-white shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>{tab.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
 
-                <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-stone-200 dark:border-slate-800">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
-                    سهم کل من (
-                    {formatMemberDisplayName(
-                      activeMember,
-                      currentGroup.members
-                    )}
-                    )
+              {/* 4-Column Financial Summary Strip (Shown on Transactions tab for immediate visual feedback on tab switches) */}
+              {activeTab === 'transactions' && (
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                  <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-stone-200 dark:border-slate-800">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      مجموع کل هزینه‌های گروه
+                    </div>
+                    <div className="text-base sm:text-xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums mt-1">
+                      {formatCurrency(
+                        totalGroupExpenseBase,
+                        currentGroup.baseCurrency
+                      )}
+                    </div>
                   </div>
-                  <div className="text-base sm:text-xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums mt-1">
-                    {formatCurrency(
-                      myTotalShareBase,
-                      currentGroup.baseCurrency
-                    )}
-                  </div>
-                </div>
 
-                <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-stone-200 dark:border-slate-800">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
-                    تراز من در این گروه
+                  <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-stone-200 dark:border-slate-800">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      سهم کل من (
+                      {formatMemberDisplayName(
+                        activeMember,
+                        currentGroup.members
+                      )}
+                      )
+                    </div>
+                    <div className="text-base sm:text-xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums mt-1">
+                      {formatCurrency(
+                        myTotalShareBase,
+                        currentGroup.baseCurrency
+                      )}
+                    </div>
                   </div>
-                  <div
-                    className={`text-base sm:text-xl font-extrabold tabular-nums mt-1 ${
-                      myNetBalance > 0
-                        ? 'text-emerald-700 dark:text-emerald-400'
+
+                  <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-stone-200 dark:border-slate-800">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      تراز من در این گروه
+                    </div>
+                    <div
+                      className={`text-base sm:text-xl font-extrabold tabular-nums mt-1 ${
+                        myNetBalance > 0
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : myNetBalance < 0
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-slate-600 dark:text-slate-400'
+                      }`}
+                    >
+                      {myNetBalance > 0
+                        ? `+${formatCurrency(
+                            myNetBalance,
+                            currentGroup.baseCurrency
+                          )} (طلبکار)`
                         : myNetBalance < 0
-                        ? 'text-rose-600 dark:text-rose-400'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    {myNetBalance > 0
-                      ? `+${formatCurrency(
-                          myNetBalance,
-                          currentGroup.baseCurrency
-                        )} (طلبکار)`
-                      : myNetBalance < 0
-                      ? `-${formatCurrency(
-                          Math.abs(myNetBalance),
-                          currentGroup.baseCurrency
-                        )} (بدهکار)`
-                      : '۰ (بی‌حساب)'}
+                        ? `-${formatCurrency(
+                            Math.abs(myNetBalance),
+                            currentGroup.baseCurrency
+                          )} (بدهکار)`
+                        : '۰ (بی‌حساب)'}
+                    </div>
                   </div>
-                </div>
 
-                <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-stone-200 dark:border-slate-800 flex flex-col justify-between">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">
-                    ساده‌سازی بدهی‌های گروه
-                  </div>
-                  <div className="flex items-center justify-between gap-2 mt-1">
-                    <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                      {settlements.length === 0
-                        ? 'تسویه کامل'
-                        : `${settlements.length} انتقال تا تسویه`}
-                    </span>
-                    {activeTab !== 'balances' && (
+                  <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-stone-200 dark:border-slate-800 flex flex-col justify-between">
+                    <div className="text-xs text-slate-500 dark:text-slate-400">
+                      ساده‌سازی بدهی‌های گروه
+                    </div>
+                    <div className="flex items-center justify-between gap-2 mt-1">
+                      <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                        {settlements.length === 0
+                          ? 'تسویه کامل'
+                          : `${settlements.length} انتقال تا تسویه`}
+                      </span>
                       <button
                         type="button"
                         onClick={() => setActiveTab('balances')}
@@ -1581,10 +1707,10 @@ export default function App() {
                       >
                         مشاهده و تسویه ←
                       </button>
-                    )}
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
             </section>
 
             {/* Active Tab Viewport */}
@@ -1911,7 +2037,7 @@ export default function App() {
                               </div>
                               <div className="text-[10px] text-slate-400 mt-0.5">
                                 {isClaimed
-                                  ? `🟢 متصل (#${memberObj?.linkedUserTag})`
+                                  ? '🟢 متصل'
                                   : '⚪ آفلاین (در انتظار اتصال)'}
                               </div>
                             </div>
@@ -2123,82 +2249,35 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Fixed Bottom Navigation Bar (Natural Thumb Zone, <= 15% aggregate sticky height) */}
-      <nav
-        aria-label="منوی پایین موبایل"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-stone-200 dark:border-slate-800 grid grid-cols-5 items-center"
-      >
-        <button
-          type="button"
-          onClick={() => setActiveTab('transactions')}
-          className={`min-h-[44px] flex flex-col items-center justify-center ${
-            activeTab === 'transactions'
-              ? 'text-teal-700 dark:text-teal-400 font-bold'
-              : 'text-slate-500 dark:text-slate-400'
-          }`}
+      {/* Mobile Fixed Bottom Navigation Bar — ONLY rendered when an active group is selected */}
+      {currentGroup && (
+        <nav
+          aria-label="منوی پایین موبایل"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-stone-200 dark:border-slate-800 grid grid-cols-5 items-center"
         >
-          <Receipt className="w-5 h-5" />
-          <span className="text-[10px] mt-0.5 whitespace-nowrap">تراکنش‌ها</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('balances')}
-          className={`min-h-[44px] flex flex-col items-center justify-center ${
-            activeTab === 'balances'
-              ? 'text-teal-700 dark:text-teal-400 font-bold'
-              : 'text-slate-500 dark:text-slate-400'
-          }`}
-        >
-          <Scale className="w-5 h-5" />
-          <span className="text-[10px] mt-0.5 whitespace-nowrap">
-            تراز و تسویه
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('analytics')}
-          className={`min-h-[44px] flex flex-col items-center justify-center ${
-            activeTab === 'analytics'
-              ? 'text-teal-700 dark:text-teal-400 font-bold'
-              : 'text-slate-500 dark:text-slate-400'
-          }`}
-        >
-          <PieChart className="w-5 h-5" />
-          <span className="text-[10px] mt-0.5 whitespace-nowrap">
-            گزارش و قبوض
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('history')}
-          className={`min-h-[44px] flex flex-col items-center justify-center ${
-            activeTab === 'history'
-              ? 'text-teal-700 dark:text-teal-400 font-bold'
-              : 'text-slate-500 dark:text-slate-400'
-          }`}
-        >
-          <History className="w-5 h-5" />
-          <span className="text-[10px] mt-0.5 whitespace-nowrap">تاریخچه</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setActiveTab('settings')}
-          className={`min-h-[44px] flex flex-col items-center justify-center ${
-            activeTab === 'settings'
-              ? 'text-teal-700 dark:text-teal-400 font-bold'
-              : 'text-slate-500 dark:text-slate-400'
-          }`}
-        >
-          <Settings className="w-5 h-5" />
-          <span className="text-[10px] mt-0.5 whitespace-nowrap">
-            اشتراک و اعضا
-          </span>
-        </button>
-      </nav>
+          {GROUP_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`min-h-[44px] flex flex-col items-center justify-center ${
+                  isActive
+                    ? 'text-teal-700 dark:text-teal-400 font-bold'
+                    : 'text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                <Icon className="w-5 h-5" />
+                <span className="text-[10px] mt-0.5 whitespace-nowrap">
+                  {tab.shortLabel}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
 
       {/* Modals */}
       {currentGroup && (
@@ -2222,31 +2301,7 @@ export default function App() {
             isOpen={isNewGroupModalOpen}
             onClose={() => setIsNewGroupModalOpen(false)}
             currentUser={currentUser}
-            onCreateGroup={async (newGroup) => {
-              const log: ActivityLogItem = {
-                id: `log-${Date.now()}`,
-                groupId: newGroup.id,
-                actorMemberId: newGroup.activeMemberId,
-                actorUserId: currentUser.userId,
-                actorName: currentUser.displayName,
-                actorTag: currentUser.tag,
-                actionType: 'settings_change',
-                targetTitle: newGroup.name,
-                description: `گروه جدید «${newGroup.name}» را با کد دعوت ${newGroup.inviteCode} ایجاد کرد.`,
-                timestamp: new Date().toISOString(),
-              };
-              setGroupScopeTab('active');
-              await persistDb({
-                ...db,
-                groups: [newGroup, ...db.groups],
-                selectedGroupId: newGroup.id,
-                activityLogs: [log, ...db.activityLogs],
-              });
-              await storageService.createGroupInCloud(newGroup, log);
-              showToast(
-                `گروه «${newGroup.name}» ساخته شد! کد دعوت: ${newGroup.inviteCode}`
-              );
-            }}
+            onCreateGroup={handleCreateNewGroup}
           />
 
           <JoinGroupByInviteModal

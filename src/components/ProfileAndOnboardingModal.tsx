@@ -191,29 +191,35 @@ export const ProfileAndOnboardingModal: React.FC<
               {(displayName.trim() || 'ک')[0]}
             </div>
             <div className="space-y-1 min-w-0">
-              <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-2">
                 <span className="font-extrabold text-base text-slate-900 dark:text-slate-100 truncate">
                   {displayName.trim() || 'نام نمایشی شما'}
                 </span>
-                <span
-                  className="text-xs font-mono font-bold text-teal-700 dark:text-teal-400"
-                  dir="ltr"
-                >
-                  #{previewTag}
-                </span>
+                {!isInitialOnboarding && (
+                  <span
+                    className="text-[11px] font-mono text-slate-400 dark:text-slate-500"
+                    dir="ltr"
+                    title="کد تفکیک تشابه اسمی داخلی"
+                  >
+                    #{previewTag}
+                  </span>
+                )}
               </div>
-              <div className="flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
-                <Fingerprint className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate font-mono" dir="ltr">
-                  {previewId}
-                </span>
-              </div>
+              {!isInitialOnboarding && (
+                <div className="flex items-center gap-1 text-[11px] text-slate-400 dark:text-slate-500">
+                  <Fingerprint className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate font-mono" dir="ltr">
+                    {previewId}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
 
           <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-            برای شروع فقط نام نمایشی خود را وارد کنید. تگ ۴ رقمی (
-            <strong dir="ltr">#{previewTag}</strong>) و شناسه یکتا (`UUID`) به طور خودکار ساخته می‌شود تا در صورت تشابه اسمی در گروه‌ها، هیچ ابهامی پیش نیاید.
+            {isInitialOnboarding
+              ? 'برای شروع فقط نام نمایشی خود را وارد کنید. هویت یکتای شما به صورت خودکار ساخته و همگام‌سازی می‌شود.'
+              : 'می‌توانید نام نمایشی و رنگ نماد خود را در هر زمان تغییر دهید تا در تمام گروه‌های متصل بروزرسانی شود.'}
           </p>
 
           <div>

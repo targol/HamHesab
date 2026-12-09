@@ -26,19 +26,30 @@ const CLEAN_PRODUCTION_DB: AppDatabase = {
   selectedGroupId: '',
 };
 
+export interface CloudSyncResult<T = unknown> {
+  ok: boolean;
+  mode: 'd1' | 'local';
+  data?: T | null;
+  error?: string;
+}
+
 export interface IStorageService {
   isCloudflareD1Connected(): boolean;
   loadDatabase(): Promise<AppDatabase>;
   saveDatabase(db: AppDatabase): Promise<void>;
-  syncUserProfile(user: UserProfile): Promise<void>;
+  syncUserProfile(user: UserProfile): Promise<CloudSyncResult>;
   lookupGroupByInviteCode(inviteCode: string): Promise<Group | null>;
-  createGroupInCloud(group: Group, log: ActivityLogItem): Promise<void>;
+  createGroupInCloud(
+    group: Group,
+    creator: UserProfile,
+    log: ActivityLogItem
+  ): Promise<CloudSyncResult>;
   updateGroupInCloud(
     group: Group,
     log?: ActivityLogItem,
     notifications?: AppNotification[]
-  ): Promise<void>;
-  deleteGroupInCloud(groupId: string, userId: string): Promise<void>;
+  ): Promise<CloudSyncResult>;
+  deleteGroupInCloud(groupId: string, userId: string): Promise<CloudSyncResult>;
   joinGroupInCloud(
     groupId: string,
     user: UserProfile,
@@ -47,7 +58,7 @@ export interface IStorageService {
     newParticipantId: string | undefined,
     log: ActivityLogItem,
     notifications: AppNotification[]
-  ): Promise<void>;
+  ): Promise<CloudSyncResult>;
   createExpenseInCloud(
     groupId: string,
     payload: {
@@ -56,7 +67,7 @@ export interface IStorageService {
       log?: ActivityLogItem;
       notifications?: AppNotification[];
     }
-  ): Promise<void>;
+  ): Promise<CloudSyncResult>;
   updateExpenseInCloud(
     groupId: string,
     payload: {
@@ -64,18 +75,20 @@ export interface IStorageService {
       log?: ActivityLogItem;
       notifications?: AppNotification[];
     }
-  ): Promise<void>;
+  ): Promise<CloudSyncResult>;
   deleteExpenseOrRecurringInCloud(
     groupId: string,
     params: { transactionId?: string; recurringId?: string }
-  ): Promise<void>;
+  ): Promise<CloudSyncResult>;
   pollNotificationsFromCloud(userId: string): Promise<AppNotification[] | null>;
   markNotificationsReadInCloud(
     userId: string,
     opts: { notificationId?: string; markAll?: boolean }
   ): Promise<void>;
   exportGroupJson(groupId: string): Promise<string>;
-  importGroupJson(jsonString: string): Promise<{ db: AppDatabase; importedGroup: Group }>;
+  importGroupJson(
+    jsonString: string
+  ): Promise<{ db: AppDatabase; importedGroup: Group }>;
 }
 
 class SmartCloudflareD1StorageService implements IStorageService {
@@ -112,10 +125,17 @@ class SmartCloudflareD1StorageService implements IStorageService {
   }
 
   private setLocalDb(db: AppDatabase): void {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+    } catch {
+      // Ignore quota errors
+    }
   }
 
-  private async apiFetch<T>(url: string, init?: RequestInit): Promise<T | null> {
+  private async apiRequest<T>(
+    url: string,
+    init?: RequestInit
+  ): Promise<CloudSyncResult<T>> {
     try {
       const res = await fetch(url, {
         ...init,
@@ -126,56 +146,101 @@ class SmartCloudflareD1StorageService implements IStorageService {
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        // Vite preview server returned HTML fallback instead of Cloudflare Pages Function
+        // Vite preview server or static host returned HTML instead of Cloudflare Pages Function
         this.d1Available = false;
-        return null;
+        return { ok: true, mode: 'local', data: null };
       }
-      if (!res.ok) {
+
+      const json = (await res.json().catch(() => null)) as
+        | (T & { error?: string; ok?: boolean })
+        | null;
+
+      if (!res.ok || (json && json.ok === false)) {
         this.d1Available = true;
-        return null;
+        return {
+          ok: false,
+          mode: 'd1',
+          data: null,
+          error:
+            json?.error ||
+            `خطای سرور (${res.status}) در ارتباط با پایگاه داده کلودفلر D1`,
+        };
       }
+
       this.d1Available = true;
-      return (await res.json()) as T;
+      return { ok: true, mode: 'd1', data: json as T };
     } catch {
+      // Network unreachable -> cleanly fall back to localStorage
       this.d1Available = false;
-      return null;
+      return { ok: true, mode: 'local', data: null };
     }
   }
 
   async loadDatabase(): Promise<AppDatabase> {
     const local = this.getLocalDb();
     if (!local.currentUserId) {
-      // Check if /api/notifications responds with JSON to detect D1 status
-      await this.apiFetch('/api/notifications?userId=probe');
+      await this.apiRequest('/api/notifications?userId=probe');
       return local;
     }
 
-    // Try syncing isolated groups & notifications from Cloudflare D1
-    const [groupsData, notifsData] = await Promise.all([
-      this.apiFetch<{
+    const [groupsRes, notifsRes] = await Promise.all([
+      this.apiRequest<{
         groups: Group[];
         transactions: Transaction[];
         recurringTemplates: RecurringExpenseTemplate[];
         activityLogs: ActivityLogItem[];
       }>(`/api/groups?userId=${encodeURIComponent(local.currentUserId)}`),
-      this.apiFetch<{ notifications: AppNotification[] }>(
+      this.apiRequest<{ notifications: AppNotification[] }>(
         `/api/notifications?userId=${encodeURIComponent(local.currentUserId)}`
       ),
     ]);
 
-    if (groupsData && Array.isArray(groupsData.groups)) {
+    if (groupsRes.ok && groupsRes.mode === 'd1' && groupsRes.data && Array.isArray(groupsRes.data.groups)) {
+      const cloudGroups = groupsRes.data.groups;
+      const cloudGroupIds = new Set(cloudGroups.map((g) => g.id));
+
+      // Preserve any local groups created offline or not yet in cloud so a created group is never lost
+      const unsyncedLocalGroups = local.groups.filter(
+        (lg) => !cloudGroupIds.has(lg.id)
+      );
+      const mergedGroups = [...unsyncedLocalGroups, ...cloudGroups];
+
+      // Background sync any unsynced local groups to D1
+      const currentUser = local.users.find((u) => u.userId === local.currentUserId);
+      if (currentUser && unsyncedLocalGroups.length > 0) {
+        for (const ug of unsyncedLocalGroups) {
+          this.apiRequest('/api/groups', {
+            method: 'POST',
+            body: JSON.stringify({ creator: currentUser, group: ug }),
+          });
+        }
+      }
+
+      const cloudTxs = groupsRes.data.transactions || [];
+      const cloudTxIds = new Set(cloudTxs.map((t) => t.id));
+      const unsyncedLocalTxs = local.transactions.filter(
+        (lt) => !cloudTxIds.has(lt.id) && unsyncedLocalGroups.some((g) => g.id === lt.groupId)
+      );
+
+      const cloudLogs = groupsRes.data.activityLogs || [];
+      const cloudLogIds = new Set(cloudLogs.map((l) => l.id));
+      const unsyncedLocalLogs = local.activityLogs.filter(
+        (ll) => !cloudLogIds.has(ll.id)
+      );
+
       const merged: AppDatabase = {
         ...local,
-        groups: groupsData.groups,
-        transactions: groupsData.transactions || [],
-        recurringTemplates: groupsData.recurringTemplates || [],
-        activityLogs: groupsData.activityLogs || [],
-        notifications: notifsData?.notifications || local.notifications,
+        groups: mergedGroups,
+        transactions: [...unsyncedLocalTxs, ...cloudTxs],
+        recurringTemplates:
+          groupsRes.data.recurringTemplates || local.recurringTemplates,
+        activityLogs: [...unsyncedLocalLogs, ...cloudLogs],
+        notifications: notifsRes.data?.notifications || local.notifications,
         selectedGroupId:
           local.selectedGroupId &&
-          groupsData.groups.some((g) => g.id === local.selectedGroupId)
+          mergedGroups.some((g) => g.id === local.selectedGroupId)
             ? local.selectedGroupId
-            : groupsData.groups[0]?.id || '',
+            : mergedGroups[0]?.id || '',
       };
       this.setLocalDb(merged);
       return merged;
@@ -188,19 +253,19 @@ class SmartCloudflareD1StorageService implements IStorageService {
     this.setLocalDb(db);
   }
 
-  async syncUserProfile(user: UserProfile): Promise<void> {
-    await this.apiFetch('/api/users', {
+  async syncUserProfile(user: UserProfile): Promise<CloudSyncResult> {
+    return this.apiRequest('/api/users', {
       method: 'POST',
       body: JSON.stringify(user),
     });
   }
 
   async lookupGroupByInviteCode(inviteCode: string): Promise<Group | null> {
-    const cloudRes = await this.apiFetch<{ group: Group | null }>(
+    const cloudRes = await this.apiRequest<{ group: Group | null }>(
       `/api/groups?inviteCode=${encodeURIComponent(inviteCode.trim())}`
     );
-    if (cloudRes?.group) {
-      return cloudRes.group;
+    if (cloudRes.data?.group) {
+      return cloudRes.data.group;
     }
     const local = this.getLocalDb();
     return (
@@ -210,10 +275,14 @@ class SmartCloudflareD1StorageService implements IStorageService {
     );
   }
 
-  async createGroupInCloud(group: Group, log: ActivityLogItem): Promise<void> {
-    await this.apiFetch('/api/groups', {
+  async createGroupInCloud(
+    group: Group,
+    creator: UserProfile,
+    log: ActivityLogItem
+  ): Promise<CloudSyncResult> {
+    return this.apiRequest('/api/groups', {
       method: 'POST',
-      body: JSON.stringify({ group, log }),
+      body: JSON.stringify({ creator, group, log }),
     });
   }
 
@@ -221,18 +290,21 @@ class SmartCloudflareD1StorageService implements IStorageService {
     group: Group,
     log?: ActivityLogItem,
     notifications?: AppNotification[]
-  ): Promise<void> {
-    await this.apiFetch('/api/groups', {
+  ): Promise<CloudSyncResult> {
+    return this.apiRequest('/api/groups', {
       method: 'PUT',
       body: JSON.stringify({ group, log, notifications }),
     });
   }
 
-  async deleteGroupInCloud(groupId: string, userId: string): Promise<void> {
-    await this.apiFetch(
-      `/api/groups?groupId=${encodeURIComponent(groupId)}&userId=${encodeURIComponent(
-        userId
-      )}`,
+  async deleteGroupInCloud(
+    groupId: string,
+    userId: string
+  ): Promise<CloudSyncResult> {
+    return this.apiRequest(
+      `/api/groups?groupId=${encodeURIComponent(
+        groupId
+      )}&userId=${encodeURIComponent(userId)}`,
       { method: 'DELETE' }
     );
   }
@@ -245,8 +317,8 @@ class SmartCloudflareD1StorageService implements IStorageService {
     newParticipantId: string | undefined,
     log: ActivityLogItem,
     notifications: AppNotification[]
-  ): Promise<void> {
-    await this.apiFetch(`/api/groups/${encodeURIComponent(groupId)}/join`, {
+  ): Promise<CloudSyncResult> {
+    return this.apiRequest(`/api/groups/${encodeURIComponent(groupId)}/join`, {
       method: 'POST',
       body: JSON.stringify({
         user,
@@ -267,11 +339,14 @@ class SmartCloudflareD1StorageService implements IStorageService {
       log?: ActivityLogItem;
       notifications?: AppNotification[];
     }
-  ): Promise<void> {
-    await this.apiFetch(`/api/groups/${encodeURIComponent(groupId)}/expenses`, {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+  ): Promise<CloudSyncResult> {
+    return this.apiRequest(
+      `/api/groups/${encodeURIComponent(groupId)}/expenses`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    );
   }
 
   async updateExpenseInCloud(
@@ -281,21 +356,24 @@ class SmartCloudflareD1StorageService implements IStorageService {
       log?: ActivityLogItem;
       notifications?: AppNotification[];
     }
-  ): Promise<void> {
-    await this.apiFetch(`/api/groups/${encodeURIComponent(groupId)}/expenses`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
+  ): Promise<CloudSyncResult> {
+    return this.apiRequest(
+      `/api/groups/${encodeURIComponent(groupId)}/expenses`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      }
+    );
   }
 
   async deleteExpenseOrRecurringInCloud(
     groupId: string,
     params: { transactionId?: string; recurringId?: string }
-  ): Promise<void> {
+  ): Promise<CloudSyncResult> {
     const qs = new URLSearchParams();
     if (params.transactionId) qs.set('transactionId', params.transactionId);
     if (params.recurringId) qs.set('recurringId', params.recurringId);
-    await this.apiFetch(
+    return this.apiRequest(
       `/api/groups/${encodeURIComponent(groupId)}/expenses?${qs.toString()}`,
       { method: 'DELETE' }
     );
@@ -305,17 +383,17 @@ class SmartCloudflareD1StorageService implements IStorageService {
     userId: string
   ): Promise<AppNotification[] | null> {
     if (!userId) return null;
-    const res = await this.apiFetch<{ notifications: AppNotification[] }>(
+    const res = await this.apiRequest<{ notifications: AppNotification[] }>(
       `/api/notifications?userId=${encodeURIComponent(userId)}`
     );
-    return res?.notifications || null;
+    return res.data?.notifications || null;
   }
 
   async markNotificationsReadInCloud(
     userId: string,
     opts: { notificationId?: string; markAll?: boolean }
   ): Promise<void> {
-    await this.apiFetch('/api/notifications', {
+    await this.apiRequest('/api/notifications', {
       method: 'PUT',
       body: JSON.stringify({ userId, ...opts }),
     });
@@ -331,7 +409,9 @@ class SmartCloudflareD1StorageService implements IStorageService {
       exportedAt: new Date().toISOString(),
       group,
       transactions: db.transactions.filter((t) => t.groupId === groupId),
-      recurringTemplates: db.recurringTemplates.filter((r) => r.groupId === groupId),
+      recurringTemplates: db.recurringTemplates.filter(
+        (r) => r.groupId === groupId
+      ),
       activityLogs: db.activityLogs.filter((l) => l.groupId === groupId),
     };
 
