@@ -5,4 +5,4 @@ pages_build_output_dir = "dist"
 [[d1_databases]]
 binding = "DB"
 database_name = "hamhesab-db"
-database_id = "00000000-0000-0000-0000-000000000000" # Replace with your Cloudflare D1 database_id
+database_id = "fef2175c-b70a-46b4-8942-044a1101e93a" # Replace with your Cloudflare D1 database_id
