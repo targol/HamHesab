@@ -1,0 +1,392 @@
+import { jsonResponse, PagesFunction } from '../../_types';
+
+export const onRequestPost: PagesFunction<{ id: string }> = async ({
+  request,
+  env,
+  params,
+}) => {
+  const groupId = params.id;
+  const body = (await request.json()) as {
+    transaction?: {
+      id: string;
+      type: string;
+      title: string;
+      category: string;
+      amount: number;
+      currency: string;
+      exchangeRate: number;
+      baseAmount: number;
+      date: string;
+      persianMonthKey?: string;
+      payers: unknown[];
+      splitMethod: string;
+      splits: Array<{
+        memberId: string;
+        amount: number;
+        percentage?: number;
+        shares?: number;
+      }>;
+      note?: string;
+      createdByMemberId: string;
+      createdByUserId?: string;
+      createdAt: string;
+      recurringTemplateId?: string;
+    };
+    recurringTemplate?: {
+      id: string;
+      title: string;
+      category: string;
+      amount: number;
+      currency: string;
+      payerMemberId: string;
+      splitMethod: string;
+      dayOfMonth: number;
+      lastGeneratedMonthKey?: string;
+    };
+    log?: {
+      id: string;
+      actorMemberId: string;
+      actorUserId?: string;
+      actorName: string;
+      actorTag?: string;
+      actionType: string;
+      targetTitle: string;
+      oldAmountBase?: number;
+      newAmountBase?: number;
+      currency?: string;
+      description: string;
+      timestamp: string;
+    };
+    notifications?: Array<{
+      id: string;
+      recipientUserId: string;
+      groupId: string;
+      groupName: string;
+      transactionId?: string;
+      actorUserId: string;
+      actorName: string;
+      actorTag: string;
+      eventType: string;
+      title: string;
+      message: string;
+      createdAt: string;
+    }>;
+  };
+
+  const statements = [];
+
+  if (body.transaction) {
+    const tx = body.transaction;
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO expenses (id, group_id, type, title, category, amount, currency, exchange_rate, base_amount, date, persian_month_key, payers_json, split_method, note, created_by_member_id, created_by_user_id, created_at, is_deleted, recurring_template_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+      ).bind(
+        tx.id,
+        groupId,
+        tx.type,
+        tx.title,
+        tx.category,
+        tx.amount,
+        tx.currency,
+        tx.exchangeRate,
+        tx.baseAmount,
+        tx.date,
+        tx.persianMonthKey || null,
+        JSON.stringify(tx.payers),
+        tx.splitMethod,
+        tx.note || null,
+        tx.createdByMemberId,
+        tx.createdByUserId || null,
+        tx.createdAt,
+        tx.recurringTemplateId || null
+      )
+    );
+
+    for (const s of tx.splits) {
+      statements.push(
+        env.DB.prepare(
+          `INSERT INTO expense_splits (expense_id, group_id, member_id, amount, percentage, shares)
+           VALUES (?, ?, ?, ?, ?, ?)`
+        ).bind(
+          tx.id,
+          groupId,
+          s.memberId,
+          s.amount,
+          s.percentage ?? null,
+          s.shares ?? null
+        )
+      );
+    }
+  }
+
+  if (body.recurringTemplate) {
+    const r = body.recurringTemplate;
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO recurring_expenses (id, group_id, title, category, amount, currency, payer_member_id, split_method, day_of_month, last_generated_month_key)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET last_generated_month_key = excluded.last_generated_month_key`
+      ).bind(
+        r.id,
+        groupId,
+        r.title,
+        r.category,
+        r.amount,
+        r.currency,
+        r.payerMemberId,
+        r.splitMethod,
+        r.dayOfMonth,
+        r.lastGeneratedMonthKey || null
+      )
+    );
+  }
+
+  if (body.log) {
+    const l = body.log;
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO activity_logs (id, group_id, actor_member_id, actor_user_id, actor_name, actor_tag, action_type, target_title, old_amount_base, new_amount_base, currency, description, timestamp)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        l.id,
+        groupId,
+        l.actorMemberId,
+        l.actorUserId || null,
+        l.actorName,
+        l.actorTag || null,
+        l.actionType,
+        l.targetTitle,
+        l.oldAmountBase ?? null,
+        l.newAmountBase ?? null,
+        l.currency || null,
+        l.description,
+        l.timestamp
+      )
+    );
+  }
+
+  if (Array.isArray(body.notifications)) {
+    for (const n of body.notifications) {
+      statements.push(
+        env.DB.prepare(
+          `INSERT INTO notifications (id, recipient_user_id, group_id, group_name, transaction_id, actor_user_id, actor_name, actor_tag, event_type, title, message, is_read, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+        ).bind(
+          n.id,
+          n.recipientUserId,
+          n.groupId,
+          n.groupName,
+          n.transactionId || null,
+          n.actorUserId,
+          n.actorName,
+          n.actorTag,
+          n.eventType,
+          n.title,
+          n.message,
+          n.createdAt
+        )
+      );
+    }
+  }
+
+  if (statements.length > 0) {
+    await env.DB.batch(statements);
+  }
+  return jsonResponse({ ok: true });
+};
+
+export const onRequestPut: PagesFunction<{ id: string }> = async ({
+  request,
+  env,
+  params,
+}) => {
+  const groupId = params.id;
+  const body = (await request.json()) as {
+    transaction: {
+      id: string;
+      type: string;
+      title: string;
+      category: string;
+      amount: number;
+      currency: string;
+      exchangeRate: number;
+      baseAmount: number;
+      date: string;
+      persianMonthKey?: string;
+      payers: unknown[];
+      splitMethod: string;
+      splits: Array<{
+        memberId: string;
+        amount: number;
+        percentage?: number;
+        shares?: number;
+      }>;
+      note?: string;
+      updatedAt?: string;
+      isDeleted?: boolean;
+      deletedAt?: string;
+      deletedByMemberId?: string;
+    };
+    log?: {
+      id: string;
+      actorMemberId: string;
+      actorUserId?: string;
+      actorName: string;
+      actorTag?: string;
+      actionType: string;
+      targetTitle: string;
+      oldAmountBase?: number;
+      newAmountBase?: number;
+      currency?: string;
+      description: string;
+      timestamp: string;
+    };
+    notifications?: Array<{
+      id: string;
+      recipientUserId: string;
+      groupId: string;
+      groupName: string;
+      transactionId?: string;
+      actorUserId: string;
+      actorName: string;
+      actorTag: string;
+      eventType: string;
+      title: string;
+      message: string;
+      createdAt: string;
+    }>;
+  };
+
+  const tx = body.transaction;
+  const statements = [
+    env.DB.prepare(
+      `UPDATE expenses
+       SET type = ?, title = ?, category = ?, amount = ?, currency = ?, exchange_rate = ?, base_amount = ?, date = ?, persian_month_key = ?, payers_json = ?, split_method = ?, note = ?, updated_at = ?, is_deleted = ?, deleted_at = ?, deleted_by_member_id = ?
+       WHERE id = ? AND group_id = ?`
+    ).bind(
+      tx.type,
+      tx.title,
+      tx.category,
+      tx.amount,
+      tx.currency,
+      tx.exchangeRate,
+      tx.baseAmount,
+      tx.date,
+      tx.persianMonthKey || null,
+      JSON.stringify(tx.payers),
+      tx.splitMethod,
+      tx.note || null,
+      tx.updatedAt || new Date().toISOString(),
+      tx.isDeleted ? 1 : 0,
+      tx.deletedAt || null,
+      tx.deletedByMemberId || null,
+      tx.id,
+      groupId
+    ),
+    env.DB.prepare(
+      `DELETE FROM expense_splits WHERE expense_id = ? AND group_id = ?`
+    ).bind(tx.id, groupId),
+  ];
+
+  for (const s of tx.splits) {
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO expense_splits (expense_id, group_id, member_id, amount, percentage, shares)
+         VALUES (?, ?, ?, ?, ?, ?)`
+      ).bind(
+        tx.id,
+        groupId,
+        s.memberId,
+        s.amount,
+        s.percentage ?? null,
+        s.shares ?? null
+      )
+    );
+  }
+
+  if (body.log) {
+    const l = body.log;
+    statements.push(
+      env.DB.prepare(
+        `INSERT INTO activity_logs (id, group_id, actor_member_id, actor_user_id, actor_name, actor_tag, action_type, target_title, old_amount_base, new_amount_base, currency, description, timestamp)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        l.id,
+        groupId,
+        l.actorMemberId,
+        l.actorUserId || null,
+        l.actorName,
+        l.actorTag || null,
+        l.actionType,
+        l.targetTitle,
+        l.oldAmountBase ?? null,
+        l.newAmountBase ?? null,
+        l.currency || null,
+        l.description,
+        l.timestamp
+      )
+    );
+  }
+
+  if (Array.isArray(body.notifications)) {
+    for (const n of body.notifications) {
+      statements.push(
+        env.DB.prepare(
+          `INSERT INTO notifications (id, recipient_user_id, group_id, group_name, transaction_id, actor_user_id, actor_name, actor_tag, event_type, title, message, is_read, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+        ).bind(
+          n.id,
+          n.recipientUserId,
+          n.groupId,
+          n.groupName,
+          n.transactionId || null,
+          n.actorUserId,
+          n.actorName,
+          n.actorTag,
+          n.eventType,
+          n.title,
+          n.message,
+          n.createdAt
+        )
+      );
+    }
+  }
+
+  await env.DB.batch(statements);
+  return jsonResponse({ ok: true });
+};
+
+export const onRequestDelete: PagesFunction<{ id: string }> = async ({
+  request,
+  env,
+  params,
+}) => {
+  const groupId = params.id;
+  const url = new URL(request.url);
+  const transactionId = url.searchParams.get('transactionId');
+  const recurringId = url.searchParams.get('recurringId');
+
+  if (transactionId) {
+    await env.DB.batch([
+      env.DB.prepare(
+        `DELETE FROM expense_splits WHERE expense_id = ? AND group_id = ?`
+      ).bind(transactionId, groupId),
+      env.DB.prepare(
+        `DELETE FROM expenses WHERE id = ? AND group_id = ?`
+      ).bind(transactionId, groupId),
+    ]);
+    return jsonResponse({ ok: true });
+  }
+
+  if (recurringId) {
+    await env.DB.prepare(
+      `DELETE FROM recurring_expenses WHERE id = ? AND group_id = ?`
+    )
+      .bind(recurringId, groupId)
+      .run();
+    return jsonResponse({ ok: true });
+  }
+
+  return jsonResponse({ error: 'پارامتر حذف نامعتبر است.' }, 400);
+};

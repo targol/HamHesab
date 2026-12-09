@@ -1,0 +1,833 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeftRight,
+  Calculator,
+  Check,
+  Coins,
+  Receipt,
+  TrendingUp,
+  Users,
+  X,
+} from 'lucide-react';
+import {
+  CategoryId,
+  CurrencyCode,
+  Group,
+  PayerEntry,
+  SplitMethod,
+  Transaction,
+  TransactionType,
+} from '../types';
+import {
+  CATEGORIES,
+  CURRENCIES,
+  PERSIAN_MONTHS,
+  formatCurrency,
+  formatMemberDisplayName,
+  formatNumber,
+  getDefaultExchangeRate,
+} from '../utils/formatters';
+import { computeSplitsForAmount } from '../utils/financeEngine';
+
+interface TransactionModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  group: Group;
+  editingTransaction?: Transaction | null;
+  prefillTransfer?: {
+    fromMemberId: string;
+    toMemberId: string;
+    amountBase: number;
+  } | null;
+  onSave: (
+    txData: Omit<Transaction, 'id' | 'createdAt' | 'createdByMemberId'>,
+    existingId?: string
+  ) => void;
+}
+
+export const TransactionModal: React.FC<TransactionModalProps> = ({
+  isOpen,
+  onClose,
+  group,
+  editingTransaction,
+  prefillTransfer,
+  onSave,
+}) => {
+  const activeMembers = useMemo(
+    () => group.members.filter((m) => !m.isArchived),
+    [group.members]
+  );
+
+  const [txType, setTxType] = useState<TransactionType>('expense');
+  const [title, setTitle] = useState('');
+  const [category, setCategory] = useState<CategoryId>('food');
+  const [amountStr, setAmountStr] = useState('');
+  const [currency, setCurrency] = useState<CurrencyCode>(group.baseCurrency);
+  const [exchangeRateStr, setExchangeRateStr] = useState('1');
+  const [date, setDate] = useState('2026-12-09');
+  const [persianMonthKey, setPersianMonthKey] = useState('1405-09');
+  const [note, setNote] = useState('');
+
+  // Payers state
+  const [isMultiPayer, setIsMultiPayer] = useState(false);
+  const [singlePayerId, setSinglePayerId] = useState(group.activeMemberId);
+  const [multiPayerAmounts, setMultiPayerAmounts] = useState<Record<string, string>>({});
+
+  // Transfer receiver state
+  const [transferToMemberId, setTransferToMemberId] = useState('');
+
+  // Split state
+  const [splitMethod, setSplitMethod] = useState<SplitMethod>(
+    group.type === 'household' ? group.defaultSplitMethod : 'equal'
+  );
+  const [selectedSplitMemberIds, setSelectedSplitMemberIds] = useState<string[]>([]);
+  const [customSplitValues, setCustomSplitValues] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    if (editingTransaction) {
+      setTxType(editingTransaction.type);
+      setTitle(editingTransaction.title);
+      setCategory(editingTransaction.category);
+      setAmountStr(String(editingTransaction.amount));
+      setCurrency(editingTransaction.currency);
+      setExchangeRateStr(String(editingTransaction.exchangeRate || 1));
+      setDate(editingTransaction.date);
+      setPersianMonthKey(editingTransaction.persianMonthKey || '1405-09');
+      setNote(editingTransaction.note || '');
+
+      if (editingTransaction.payers.length > 1) {
+        setIsMultiPayer(true);
+        const map: Record<string, string> = {};
+        editingTransaction.payers.forEach((p) => {
+          map[p.memberId] = String(p.amount);
+        });
+        setMultiPayerAmounts(map);
+        setSinglePayerId(editingTransaction.payers[0].memberId);
+      } else {
+        setIsMultiPayer(false);
+        setSinglePayerId(
+          editingTransaction.payers[0]?.memberId || group.activeMemberId
+        );
+        setMultiPayerAmounts({});
+      }
+
+      if (editingTransaction.type === 'transfer') {
+        setTransferToMemberId(
+          editingTransaction.splits[0]?.memberId ||
+            activeMembers.find((m) => m.id !== editingTransaction.payers[0]?.memberId)?.id ||
+            ''
+        );
+      } else {
+        setSplitMethod(editingTransaction.splitMethod);
+        setSelectedSplitMemberIds(editingTransaction.splits.map((s) => s.memberId));
+        const valMap: Record<string, string> = {};
+        editingTransaction.splits.forEach((s) => {
+          if (editingTransaction.splitMethod === 'percentage') {
+            valMap[s.memberId] = String(s.percentage ?? 0);
+          } else if (editingTransaction.splitMethod === 'shares') {
+            valMap[s.memberId] = String(s.shares ?? 1);
+          } else {
+            valMap[s.memberId] = String(s.amount ?? 0);
+          }
+        });
+        setCustomSplitValues(valMap);
+      }
+    } else if (prefillTransfer) {
+      setTxType('transfer');
+      const fromName =
+        group.members.find((m) => m.id === prefillTransfer.fromMemberId)?.name || '';
+      const toName =
+        group.members.find((m) => m.id === prefillTransfer.toMemberId)?.name || '';
+      setTitle(`تسویه حساب ${fromName} با ${toName}`);
+      setCategory('other');
+      setAmountStr(String(prefillTransfer.amountBase));
+      setCurrency(group.baseCurrency);
+      setExchangeRateStr('1');
+      setDate('2026-12-09');
+      setPersianMonthKey('1405-09');
+      setNote('ثبت از بخش پیشنهاد هوشمند تسویه');
+      setIsMultiPayer(false);
+      setSinglePayerId(prefillTransfer.fromMemberId);
+      setTransferToMemberId(prefillTransfer.toMemberId);
+    } else {
+      // Fresh transaction defaults
+      setTxType('expense');
+      setTitle('');
+      setCategory(group.type === 'household' ? 'shopping' : 'food');
+      setAmountStr('');
+      setCurrency(group.baseCurrency);
+      setExchangeRateStr('1');
+      setDate('2026-12-09');
+      setPersianMonthKey('1405-09');
+      setNote('');
+      setIsMultiPayer(false);
+      setSinglePayerId(group.activeMemberId || activeMembers[0]?.id || '');
+
+      const otherMember =
+        activeMembers.find((m) => m.id !== group.activeMemberId) || activeMembers[0];
+      setTransferToMemberId(otherMember?.id || '');
+
+      const defaultMethod: SplitMethod =
+        group.type === 'household' ? group.defaultSplitMethod : 'equal';
+      setSplitMethod(defaultMethod);
+      setSelectedSplitMemberIds(activeMembers.map((m) => m.id));
+
+      const initialCustom: Record<string, string> = {};
+      activeMembers.forEach((m) => {
+        if (defaultMethod === 'percentage') {
+          initialCustom[m.id] = String(
+            m.defaultPercentage ?? Math.round(100 / Math.max(1, activeMembers.length))
+          );
+        } else if (defaultMethod === 'shares') {
+          initialCustom[m.id] = String(m.defaultShares ?? 1);
+        } else {
+          initialCustom[m.id] = '0';
+        }
+      });
+      setCustomSplitValues(initialCustom);
+    }
+  }, [isOpen, editingTransaction, prefillTransfer, group, activeMembers]);
+
+  const handleCurrencyChange = (newCurr: CurrencyCode) => {
+    setCurrency(newCurr);
+    const defaultRate = getDefaultExchangeRate(newCurr, group.baseCurrency);
+    setExchangeRateStr(String(defaultRate));
+  };
+
+  const handleSplitMethodChange = (newMethod: SplitMethod) => {
+    setSplitMethod(newMethod);
+    const updated: Record<string, string> = {};
+    const count = Math.max(1, selectedSplitMemberIds.length);
+    const numericAmount = parseFloat(amountStr) || 0;
+
+    selectedSplitMemberIds.forEach((id) => {
+      const member = group.members.find((m) => m.id === id);
+      if (newMethod === 'percentage') {
+        if (
+          group.type === 'household' &&
+          selectedSplitMemberIds.length === activeMembers.length &&
+          member?.defaultPercentage !== undefined
+        ) {
+          updated[id] = String(member.defaultPercentage);
+        } else {
+          updated[id] = String(Number((100 / count).toFixed(1)));
+        }
+      } else if (newMethod === 'shares') {
+        updated[id] = String(member?.defaultShares ?? 1);
+      } else if (newMethod === 'exact') {
+        updated[id] = String(Math.round(numericAmount / count));
+      }
+    });
+    setCustomSplitValues(updated);
+  };
+
+  const applyHouseholdDefaultRatio = () => {
+    setSplitMethod('percentage');
+    setSelectedSplitMemberIds(activeMembers.map((m) => m.id));
+    const updated: Record<string, string> = {};
+    activeMembers.forEach((m) => {
+      updated[m.id] = String(
+        m.defaultPercentage ?? Math.round(100 / Math.max(1, activeMembers.length))
+      );
+    });
+    setCustomSplitValues(updated);
+  };
+
+  const toggleSplitMember = (memberId: string) => {
+    setSelectedSplitMemberIds((prev) =>
+      prev.includes(memberId) ? prev.filter((id) => id !== memberId) : [...prev, memberId]
+    );
+  };
+
+  const numericAmount = parseFloat(amountStr) || 0;
+  const numericRate =
+    currency === group.baseCurrency ? 1 : Math.max(0.0001, parseFloat(exchangeRateStr) || 1);
+  const baseAmount = Math.round(numericAmount * numericRate);
+
+  const numericCustomValues = useMemo(() => {
+    const out: Record<string, number> = {};
+    Object.entries(customSplitValues).forEach(([k, v]) => {
+      out[k] = parseFloat(v) || 0;
+    });
+    return out;
+  }, [customSplitValues]);
+
+  const splitCalculation = useMemo(() => {
+    if (txType === 'transfer') {
+      return {
+        splits: transferToMemberId
+          ? [{ memberId: transferToMemberId, amount: numericAmount }]
+          : [],
+        isValid: Boolean(transferToMemberId && transferToMemberId !== singlePayerId),
+        errorMessage:
+          transferToMemberId === singlePayerId
+            ? 'پرداخت‌کننده و دریافت‌کننده نمی‌توانند یک نفر باشند.'
+            : undefined,
+      };
+    }
+    return computeSplitsForAmount(
+      numericAmount,
+      splitMethod,
+      selectedSplitMemberIds,
+      numericCustomValues
+    );
+  }, [
+    txType,
+    transferToMemberId,
+    singlePayerId,
+    numericAmount,
+    splitMethod,
+    selectedSplitMemberIds,
+    numericCustomValues,
+  ]);
+
+  // Multi-payer validation
+  const payerValidation = useMemo(() => {
+    if (!isMultiPayer || txType === 'transfer') {
+      return {
+        payers: singlePayerId ? [{ memberId: singlePayerId, amount: numericAmount }] : [],
+        isValid: Boolean(singlePayerId),
+        errorMessage: undefined,
+      };
+    }
+    const entries: PayerEntry[] = [];
+    let sum = 0;
+    Object.entries(multiPayerAmounts).forEach(([memberId, valStr]) => {
+      const val = parseFloat(valStr) || 0;
+      if (val > 0) {
+        entries.push({ memberId, amount: val });
+        sum += val;
+      }
+    });
+    const diff = Math.abs(sum - numericAmount);
+    const isValid = entries.length > 0 && diff <= (numericAmount >= 1000 ? 1 : 0.02);
+    return {
+      payers: entries,
+      isValid,
+      errorMessage: !isValid
+        ? `مجموع پرداختی افراد (${formatNumber(sum)}) باید برابر با مبلغ کل (${formatNumber(
+            numericAmount
+          )}) باشد.`
+        : undefined,
+    };
+  }, [isMultiPayer, txType, singlePayerId, numericAmount, multiPayerAmounts]);
+
+  if (!isOpen) return null;
+
+  const canSubmit =
+    title.trim().length > 0 &&
+    numericAmount > 0 &&
+    splitCalculation.isValid &&
+    payerValidation.isValid;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canSubmit) return;
+
+    onSave(
+      {
+        groupId: group.id,
+        type: txType,
+        title: title.trim(),
+        category: txType === 'transfer' ? 'other' : category,
+        amount: numericAmount,
+        currency,
+        exchangeRate: numericRate,
+        baseAmount,
+        date,
+        persianMonthKey,
+        payers: payerValidation.payers,
+        splitMethod: txType === 'transfer' ? 'exact' : splitMethod,
+        splits: splitCalculation.splits,
+        note: note.trim() || undefined,
+      },
+      editingTransaction?.id
+    );
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-xs p-0 sm:p-4">
+      <div
+        className="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 shadow-2xl flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Mobile grab handle */}
+        <div className="w-10 h-1.5 bg-stone-300 dark:bg-slate-700 rounded-full mx-auto mt-3 sm:hidden" />
+
+        {/* Modal Header */}
+        <div className="flex items-center justify-between px-5 py-4 border-b border-stone-200 dark:border-slate-800">
+          <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+            {editingTransaction ? 'ویرایش تراکنش' : 'ثبت تراکنش جدید'}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors"
+            aria-label="بستن"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="p-5 space-y-5 overflow-y-auto">
+          {/* 1. Transaction Type Segmented Control */}
+          <div>
+            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+              نوع تراکنش
+            </label>
+            <div className="grid grid-cols-3 gap-1.5 p-1 bg-stone-100 dark:bg-slate-800/90 rounded-xl">
+              <button
+                type="button"
+                onClick={() => setTxType('expense')}
+                className={`min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  txType === 'expense'
+                    ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-400 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                }`}
+              >
+                <Receipt className="w-4 h-4 shrink-0" />
+                <span>هزینه (دنگ)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTxType('transfer')}
+                className={`min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  txType === 'transfer'
+                    ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                }`}
+              >
+                <ArrowLeftRight className="w-4 h-4 shrink-0" />
+                <span>تسویه / انتقال</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTxType('income')}
+                className={`min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  txType === 'income'
+                    ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-300 hover:text-slate-900'
+                }`}
+              >
+                <TrendingUp className="w-4 h-4 shrink-0" />
+                <span>درآمد مشترک</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 2. Title & Category */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className={txType === 'transfer' ? 'sm:col-span-3' : 'sm:col-span-2'}>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                عنوان {txType === 'expense' ? 'هزینه' : txType === 'transfer' ? 'انتقال وجه' : 'درآمد'}
+              </label>
+              <input
+                type="text"
+                required
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder={
+                  txType === 'expense'
+                    ? 'مثلاً: شام رستوران، اجاره ویلا، خرید سوپرمارکت...'
+                    : txType === 'transfer'
+                    ? 'مثلاً: کارت‌به‌کارت تسویه دنگ سفر'
+                    : 'مثلاً: برگشت ودیعه یا کش‌بک خرید'
+                }
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-stone-50 dark:bg-slate-800/70 border border-stone-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+              />
+            </div>
+
+            {txType !== 'transfer' && (
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                  دسته‌بندی
+                </label>
+                <select
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value as CategoryId)}
+                  className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-stone-50 dark:bg-slate-800/70 border border-stone-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                >
+                  {Object.values(CATEGORIES).map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.nameFa}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+
+          {/* 3. Amount, Currency & Multi-Currency Exchange Rate */}
+          <div className="p-4 rounded-2xl bg-stone-50 dark:bg-slate-800/50 border border-stone-200/80 dark:border-slate-800 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                  مبلغ کل ({CURRENCIES[currency].symbol})
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  min="0"
+                  required
+                  value={amountStr}
+                  onChange={(e) => setAmountStr(e.target.value)}
+                  placeholder="مثلاً 1250000"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-base font-bold tabular-nums text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                />
+                {numericAmount > 0 && (
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                    خوانش مبلغ: {formatCurrency(numericAmount, currency)}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                  واحد پول (ارز)
+                </label>
+                <select
+                  value={currency}
+                  onChange={(e) => handleCurrencyChange(e.target.value as CurrencyCode)}
+                  className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-sm font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                >
+                  {Object.values(CURRENCIES).map((c) => (
+                    <option key={c.code} value={c.code}>
+                      {c.nameFa} ({c.code})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Foreign Currency Exchange Rate Override */}
+            {currency !== group.baseCurrency && (
+              <div className="pt-3 border-t border-stone-200 dark:border-slate-700/80 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-medium text-amber-800 dark:text-amber-300 mb-1">
+                    <Coins className="w-3.5 h-3.5" />
+                    <span>
+                      نرخ تبدیل هر ۱ {CURRENCIES[currency].symbol} به{' '}
+                      {CURRENCIES[group.baseCurrency].symbol}
+                    </span>
+                  </label>
+                  <input
+                    type="number"
+                    step="any"
+                    min="0.0001"
+                    value={exchangeRateStr}
+                    onChange={(e) => setExchangeRateStr(e.target.value)}
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-amber-300 dark:border-amber-700 text-sm font-bold tabular-nums text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-300 space-y-1">
+                  <div>معادل در ارز پایه گروه:</div>
+                  <div className="text-base font-bold text-teal-700 dark:text-teal-400 tabular-nums">
+                    {formatCurrency(baseAmount, group.baseCurrency)}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 4. Date & Persian Month */}
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                دوره / ماه گزارش
+              </label>
+              <select
+                value={persianMonthKey}
+                onChange={(e) => setPersianMonthKey(e.target.value)}
+                className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-stone-50 dark:bg-slate-800/70 border border-stone-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+              >
+                {PERSIAN_MONTHS.map((m) => (
+                  <option key={m.key} value={m.key}>
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                تاریخ میلادی مرجع
+              </label>
+              <input
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-stone-50 dark:bg-slate-800/70 border border-stone-200 dark:border-slate-700 text-sm tabular-nums text-slate-900 dark:text-slate-100"
+              />
+            </div>
+          </div>
+
+          {/* 5. Payer(s) or Transfer Parties */}
+          {txType === 'transfer' ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-2xl bg-blue-50/50 dark:bg-slate-800/50 border border-blue-200/60 dark:border-slate-700">
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  پرداخت‌کننده (فرستنده وجه)
+                </label>
+                <select
+                  value={singlePayerId}
+                  onChange={(e) => setSinglePayerId(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-sm font-medium"
+                >
+                  {activeMembers.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {formatMemberDisplayName(m, group.members)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  دریافت‌کننده وجه
+                </label>
+                <select
+                  value={transferToMemberId}
+                  onChange={(e) => setTransferToMemberId(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-sm font-medium"
+                >
+                  {activeMembers.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {formatMemberDisplayName(m, group.members)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                  {txType === 'income'
+                    ? 'چه کسی این مبلغ را دریافت کرده و نزد خود نگه داشته است؟'
+                    : 'چه کسی پرداخت کرد؟'}
+                </label>
+                {txType === 'expense' && (
+                  <button
+                    type="button"
+                    onClick={() => setIsMultiPayer((prev) => !prev)}
+                    className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
+                  >
+                    {isMultiPayer ? 'تغییر به پرداخت تکی' : 'چند نفر با هم پرداخت کردند؟'}
+                  </button>
+                )}
+              </div>
+
+              {!isMultiPayer ? (
+                <select
+                  value={singlePayerId}
+                  onChange={(e) => setSinglePayerId(e.target.value)}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-stone-50 dark:bg-slate-800/70 border border-stone-200 dark:border-slate-700 text-sm font-medium"
+                >
+                  {activeMembers.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {formatMemberDisplayName(m, group.members)} {m.id === group.activeMemberId ? '(من)' : ''}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700 space-y-2.5">
+                  {activeMembers.map((m) => (
+                    <div key={m.id} className="flex items-center justify-between gap-3">
+                      <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
+                        {formatMemberDisplayName(m, group.members)}
+                      </span>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        placeholder="0"
+                        value={multiPayerAmounts[m.id] || ''}
+                        onChange={(e) =>
+                          setMultiPayerAmounts((prev) => ({
+                            ...prev,
+                            [m.id]: e.target.value,
+                          }))
+                        }
+                        className="w-40 min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-sm tabular-nums text-left"
+                      />
+                    </div>
+                  ))}
+                  {payerValidation.errorMessage && (
+                    <p className="text-xs text-rose-600 dark:text-rose-400 flex items-center gap-1.5 pt-1">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{payerValidation.errorMessage}</span>
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 6. Split Method & Participant Shares (For Expense & Income) */}
+          {txType !== 'transfer' && (
+            <div className="space-y-3 pt-2 border-t border-stone-200 dark:border-slate-800">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                  <Calculator className="w-3.5 h-3.5" />
+                  <span>روش تقسیم بین اعضا</span>
+                </label>
+
+                {group.type === 'household' && (
+                  <button
+                    type="button"
+                    onClick={applyHouseholdDefaultRatio}
+                    className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
+                  >
+                    اعمال نسبت پیش‌فرض خانه (
+                    {activeMembers.map((m) => `${m.name} ${m.defaultPercentage ?? 50}٪`).join(' / ')}
+                    )
+                  </button>
+                )}
+              </div>
+
+              {/* Split Method Selector */}
+              <div className="grid grid-cols-4 gap-1.5 p-1 bg-stone-100 dark:bg-slate-800 rounded-xl">
+                {(
+                  [
+                    { id: 'equal', label: 'مساوی' },
+                    { id: 'exact', label: 'مبلغ دقیق' },
+                    { id: 'percentage', label: 'درصدی (٪)' },
+                    { id: 'shares', label: 'سهمی (ضریب)' },
+                  ] as { id: SplitMethod; label: string }[]
+                ).map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSplitMethodChange(item.id)}
+                    className={`min-h-[40px] px-2 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                      splitMethod === item.id
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Members list for splitting */}
+              <div className="divide-y divide-stone-200/70 dark:divide-slate-800 rounded-xl border border-stone-200 dark:border-slate-800 overflow-hidden">
+                {activeMembers.map((member) => {
+                  const isChecked = selectedSplitMemberIds.includes(member.id);
+                  const computedEntry = splitCalculation.splits.find(
+                    (s) => s.memberId === member.id
+                  );
+                  const calculatedShare = computedEntry ? computedEntry.amount : 0;
+
+                  return (
+                    <div
+                      key={member.id}
+                      className={`flex items-center justify-between gap-3 px-3.5 py-2.5 transition-colors ${
+                        isChecked
+                          ? 'bg-white dark:bg-slate-900'
+                          : 'bg-stone-50/70 dark:bg-slate-900/40 opacity-60'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleSplitMember(member.id)}
+                        className="min-h-[40px] flex items-center gap-2.5 text-right"
+                      >
+                        <div
+                          className={`w-5 h-5 rounded-md flex items-center justify-center border transition-colors ${
+                            isChecked
+                              ? 'bg-teal-600 border-teal-600 text-white'
+                              : 'border-stone-300 dark:border-slate-600'
+                          }`}
+                        >
+                          {isChecked && <Check className="w-3.5 h-3.5" />}
+                        </div>
+                        <div>
+                          <div className="text-sm font-medium text-slate-900 dark:text-slate-100">
+                            {formatMemberDisplayName(member, group.members)}
+                          </div>
+                          {isChecked && numericAmount > 0 && (
+                            <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                              سهم: {formatCurrency(calculatedShare, currency)}
+                            </div>
+                          )}
+                        </div>
+                      </button>
+
+                      {/* Input for exact / percentage / shares */}
+                      {isChecked && splitMethod !== 'equal' && (
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            value={customSplitValues[member.id] ?? ''}
+                            onChange={(e) =>
+                              setCustomSplitValues((prev) => ({
+                                ...prev,
+                                [member.id]: e.target.value,
+                              }))
+                            }
+                            className="w-28 min-h-[38px] px-2.5 py-1 rounded-lg bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-sm font-semibold tabular-nums text-left"
+                          />
+                          <span className="text-xs text-slate-500 dark:text-slate-400 w-10">
+                            {splitMethod === 'percentage'
+                              ? '٪'
+                              : splitMethod === 'shares'
+                              ? 'سهم'
+                              : CURRENCIES[currency].code}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {!splitCalculation.isValid && splitCalculation.errorMessage && (
+                <p className="text-xs text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{splitCalculation.errorMessage}</span>
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* 7. Optional Note */}
+          <div>
+            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+              توضیحات تکمیلی (اختیاری)
+            </label>
+            <input
+              type="text"
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="شماره پیگیری، جزئیات فاکتور یا یادداشت..."
+              className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-stone-50 dark:bg-slate-800/70 border border-stone-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100"
+            />
+          </div>
+
+          {/* Submit Footer */}
+          <div className="flex items-center justify-end gap-3 pt-3 border-t border-stone-200 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={onClose}
+              className="min-h-[44px] px-5 py-2.5 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors"
+            >
+              انصراف
+            </button>
+            <button
+              type="submit"
+              disabled={!canSubmit}
+              className="min-h-[44px] px-6 py-2.5 rounded-xl text-sm font-semibold bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white transition-colors shadow-xs"
+            >
+              {editingTransaction ? 'ذخیره تغییرات' : 'ثبت تراکنش'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,155 @@
+-- ============================================================================
+-- HamHesab (هم‌حساب) — Cloudflare D1 Database Schema (SQLite)
+-- Run with: npx wrangler d1 execute hamhesab-db --file=./schema.sql
+-- ============================================================================
+
+PRAGMA foreign_keys = ON;
+
+-- 1. Users table (Immutable userId + 4-digit Discriminator Tag + Profile Sync Key)
+CREATE TABLE IF NOT EXISTS users (
+  user_id TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  avatar_color TEXT NOT NULL DEFAULT '#0d9488',
+  muted_group_ids TEXT NOT NULL DEFAULT '[]', -- JSON array of groupIds
+  browser_notifications_enabled INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+-- 2. Groups table (Strict Group Isolation + Invite Code + Archive / Read-Only mode)
+CREATE TABLE IF NOT EXISTS groups (
+  id TEXT PRIMARY KEY,
+  invite_code TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  description TEXT,
+  type TEXT NOT NULL CHECK (type IN ('trip', 'household')),
+  base_currency TEXT NOT NULL DEFAULT 'IRT',
+  permission_mode TEXT NOT NULL DEFAULT 'open' CHECK (permission_mode IN ('open', 'restricted')),
+  default_split_method TEXT NOT NULL DEFAULT 'equal',
+  creator_user_id TEXT NOT NULL,
+  is_archived INTEGER NOT NULL DEFAULT 0,
+  archived_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_groups_invite_code ON groups(invite_code);
+
+-- 3. Participants table (Member slots inside each group: Unclaimed/Offline vs Linked/Joined)
+CREATE TABLE IF NOT EXISTS participants (
+  id TEXT NOT NULL,
+  group_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  linked_user_id TEXT,
+  linked_user_tag TEXT,
+  avatar_color TEXT,
+  is_admin INTEGER NOT NULL DEFAULT 0,
+  is_archived INTEGER NOT NULL DEFAULT 0,
+  default_percentage REAL NOT NULL DEFAULT 0,
+  default_shares REAL NOT NULL DEFAULT 1,
+  PRIMARY KEY (id, group_id),
+  FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_participants_group_id ON participants(group_id);
+CREATE INDEX IF NOT EXISTS idx_participants_linked_user_id ON participants(linked_user_id);
+
+-- 4. Expenses / Transactions table (Expenses, Transfers, Shared Income, Soft Delete Trash)
+CREATE TABLE IF NOT EXISTS expenses (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('expense', 'transfer', 'income')),
+  title TEXT NOT NULL,
+  category TEXT NOT NULL,
+  amount REAL NOT NULL,
+  currency TEXT NOT NULL,
+  exchange_rate REAL NOT NULL DEFAULT 1,
+  base_amount REAL NOT NULL,
+  date TEXT NOT NULL,
+  persian_month_key TEXT,
+  payers_json TEXT NOT NULL, -- JSON array of { memberId, amount }
+  split_method TEXT NOT NULL,
+  note TEXT,
+  created_by_member_id TEXT NOT NULL,
+  created_by_user_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT,
+  is_deleted INTEGER NOT NULL DEFAULT 0,
+  deleted_at TEXT,
+  deleted_by_member_id TEXT,
+  recurring_template_id TEXT,
+  FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_expenses_group_id ON expenses(group_id);
+
+-- 5. Expense Splits table (Normalized participant shares per expense)
+CREATE TABLE IF NOT EXISTS expense_splits (
+  expense_id TEXT NOT NULL,
+  group_id TEXT NOT NULL,
+  member_id TEXT NOT NULL,
+  amount REAL NOT NULL,
+  percentage REAL,
+  shares REAL,
+  PRIMARY KEY (expense_id, member_id),
+  FOREIGN KEY (expense_id) REFERENCES expenses(id) ON DELETE CASCADE,
+  FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_expense_splits_group_id ON expense_splits(group_id);
+
+-- 6. Recurring Monthly Expenses table
+CREATE TABLE IF NOT EXISTS recurring_expenses (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL,
+  amount REAL NOT NULL,
+  currency TEXT NOT NULL,
+  payer_member_id TEXT NOT NULL,
+  split_method TEXT NOT NULL,
+  day_of_month INTEGER NOT NULL DEFAULT 1,
+  last_generated_month_key TEXT,
+  FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_recurring_group_id ON recurring_expenses(group_id);
+
+-- 7. Activity Logs table (Audit trail with actor #tag and old vs new amount diffs)
+CREATE TABLE IF NOT EXISTS activity_logs (
+  id TEXT PRIMARY KEY,
+  group_id TEXT NOT NULL,
+  actor_member_id TEXT NOT NULL,
+  actor_user_id TEXT,
+  actor_name TEXT NOT NULL,
+  actor_tag TEXT,
+  action_type TEXT NOT NULL,
+  target_title TEXT NOT NULL,
+  old_amount_base REAL,
+  new_amount_base REAL,
+  currency TEXT,
+  description TEXT NOT NULL,
+  timestamp TEXT NOT NULL,
+  FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_activity_logs_group_id ON activity_logs(group_id);
+
+-- 8. Event Notifications table (Targeted per recipient_user_id)
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  recipient_user_id TEXT NOT NULL,
+  group_id TEXT NOT NULL,
+  group_name TEXT NOT NULL,
+  transaction_id TEXT,
+  actor_user_id TEXT NOT NULL,
+  actor_name TEXT NOT NULL,
+  actor_tag TEXT NOT NULL,
+  event_type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  is_read INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON notifications(recipient_user_id, is_read);

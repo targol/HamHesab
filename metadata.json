@@ -1,0 +1,6 @@
+{
+  "name": "هم‌حساب — مدیریت دنگ سفر و هزینه‌های مشترک خانه",
+  "description": "اپلیکیشن هوشمند محاسبه دنگ، مدیریت هزینه‌های سفر، خانه و زوج‌ها با پشتیبانی چندارزی و ساده‌سازی بدهی‌ها",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
