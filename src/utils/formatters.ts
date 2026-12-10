@@ -1,4 +1,11 @@
-import { CategoryId, CurrencyCode, Member, UserProfile } from '../types';
+import {
+  CategoryId,
+  CurrencyCode,
+  CustomCategory,
+  Group,
+  Member,
+  UserProfile,
+} from '../types';
 
 export interface CurrencyMeta {
   code: CurrencyCode;
@@ -56,17 +63,128 @@ export interface CategoryMeta {
   id: CategoryId;
   nameFa: string;
   colorHex: string;
+  iconName: string;
 }
 
-export const CATEGORIES: Record<CategoryId, CategoryMeta> = {
-  food: { id: 'food', nameFa: 'خوراک و رستوران', colorHex: '#0d9488' },
-  housing: { id: 'housing', nameFa: 'مسکن و اقامت', colorHex: '#2563eb' },
-  transport: { id: 'transport', nameFa: 'حمل‌ونقل و سوخت', colorHex: '#d97706' },
-  shopping: { id: 'shopping', nameFa: 'خرید و روزمره', colorHex: '#7c3aed' },
-  entertainment: { id: 'entertainment', nameFa: 'تفریح و گردش', colorHex: '#db2770' },
-  bills: { id: 'bills', nameFa: 'قبوض و اشتراک', colorHex: '#0284c7' },
-  other: { id: 'other', nameFa: 'متفرقه', colorHex: '#64748b' },
+export const CATEGORIES: Record<string, CategoryMeta> = {
+  food: { id: 'food', nameFa: 'خوراک و رستوران', colorHex: '#0d9488', iconName: '🍽️' },
+  housing: { id: 'housing', nameFa: 'مسکن و اقامت', colorHex: '#2563eb', iconName: '🏠' },
+  transport: { id: 'transport', nameFa: 'حمل‌ونقل و سوخت', colorHex: '#d97706', iconName: '🚕' },
+  shopping: { id: 'shopping', nameFa: 'خرید و روزمره', colorHex: '#7c3aed', iconName: '🛍️' },
+  entertainment: { id: 'entertainment', nameFa: 'تفریح و گردش', colorHex: '#db2770', iconName: '🎡' },
+  bills: { id: 'bills', nameFa: 'قبوض و اشتراک', colorHex: '#0284c7', iconName: '⚡' },
+  other: { id: 'other', nameFa: 'متفرقه', colorHex: '#64748b', iconName: '📦' },
 };
+
+export const CATEGORY_COLOR_OPTIONS: { hex: string; label: string }[] = [
+  { hex: '#0d9488', label: 'فیروزه‌ای' },
+  { hex: '#2563eb', label: 'آبی' },
+  { hex: '#d97706', label: 'کهربایی' },
+  { hex: '#7c3aed', label: 'بنفش' },
+  { hex: '#db2770', label: 'سرخابی' },
+  { hex: '#0284c7', label: 'آسمانی' },
+  { hex: '#059669', label: 'زمردی' },
+  { hex: '#e11d48', label: 'یاقوتی' },
+  { hex: '#ea580c', label: 'نارنجی' },
+  { hex: '#64748b', label: 'خاکستری' },
+];
+
+export const CATEGORY_ICON_OPTIONS: { icon: string; label: string }[] = [
+  { icon: '🍽️', label: 'خوراک' },
+  { icon: '🏠', label: 'مسکن' },
+  { icon: '🚕', label: 'حمل‌ونقل' },
+  { icon: '🛍️', label: 'خرید' },
+  { icon: '🎡', label: 'تفریح' },
+  { icon: '⚡', label: 'قبوض' },
+  { icon: '☕', label: 'کافه' },
+  { icon: '💊', label: 'درمان و دارو' },
+  { icon: '🎁', label: 'هدیه' },
+  { icon: '✈️', label: 'پرواز و بلیط' },
+  { icon: '📚', label: 'آموزش' },
+  { icon: '📦', label: 'متفرقه' },
+];
+
+export function getDefaultGroupCategories(groupId: string): CustomCategory[] {
+  const now = new Date().toISOString();
+  return Object.values(CATEGORIES).map((c) => ({
+    id: c.id,
+    groupId,
+    nameFa: c.nameFa,
+    colorHex: c.colorHex,
+    iconName: c.iconName,
+    isDefault: true,
+    createdAt: now,
+  }));
+}
+
+/**
+ * Returns the complete list of categories for a group (default categories merged with
+ * any customized/edited default categories plus user-added custom categories).
+ */
+export function getGroupCategories(group?: Group | null): CustomCategory[] {
+  const groupId = group?.id || 'default';
+  const defaults = getDefaultGroupCategories(groupId);
+  const customList = group?.customCategories || [];
+
+  if (customList.length === 0) {
+    return defaults;
+  }
+
+  const byId = new Map<string, CustomCategory>();
+  for (const def of defaults) {
+    byId.set(def.id, def);
+  }
+  for (const custom of customList) {
+    const existing = byId.get(custom.id);
+    byId.set(custom.id, {
+      id: custom.id,
+      groupId: custom.groupId || groupId,
+      nameFa: custom.nameFa,
+      colorHex: custom.colorHex || existing?.colorHex || '#0d9488',
+      iconName: custom.iconName || existing?.iconName || '📦',
+      isDefault: existing ? true : Boolean(custom.isDefault),
+      createdAt: custom.createdAt || existing?.createdAt || new Date().toISOString(),
+    });
+  }
+
+  return Array.from(byId.values());
+}
+
+/**
+ * Resolves category metadata (Persian name, color, icon) for any category ID or name
+ * within a group. Propagates edits immediately across all views, charts, and exports.
+ */
+export function getCategoryMeta(
+  categoryId: string,
+  group?: Group | null
+): CustomCategory {
+  const all = getGroupCategories(group);
+  const foundById = all.find((c) => c.id === categoryId);
+  if (foundById) return foundById;
+
+  const foundByName = all.find((c) => c.nameFa === categoryId);
+  if (foundByName) return foundByName;
+
+  const fallbackDefault = CATEGORIES[categoryId];
+  if (fallbackDefault) {
+    return {
+      id: fallbackDefault.id,
+      groupId: group?.id || 'default',
+      nameFa: fallbackDefault.nameFa,
+      colorHex: fallbackDefault.colorHex,
+      iconName: fallbackDefault.iconName,
+      isDefault: true,
+    };
+  }
+
+  return {
+    id: categoryId || 'other',
+    groupId: group?.id || 'default',
+    nameFa: categoryId && categoryId !== 'other' ? categoryId : 'متفرقه',
+    colorHex: '#64748b',
+    iconName: '📦',
+  };
+}
 
 export const AVATAR_COLORS: { id: string; hex: string; label: string }[] = [
   { id: 'teal', hex: '#0d9488', label: 'فیروزه‌ای' },
@@ -77,12 +195,110 @@ export const AVATAR_COLORS: { id: string; hex: string; label: string }[] = [
   { id: 'emerald', hex: '#059669', label: 'زمردی' },
 ];
 
-export const PERSIAN_MONTHS: { key: string; label: string }[] = [
-  { key: '1405-09', label: 'آذر ۱۴۰۵' },
-  { key: '1405-08', label: 'آبان ۱۴۰۵' },
-  { key: '1405-07', label: 'مهر ۱۴۰۵' },
-  { key: '1405-06', label: 'شهریور ۱۴۰۵' },
+export const PERSIAN_MONTH_NAMES: { num: string; name: string }[] = [
+  { num: '01', name: 'فروردین' },
+  { num: '02', name: 'اردیبهشت' },
+  { num: '03', name: 'خرداد' },
+  { num: '04', name: 'تیر' },
+  { num: '05', name: 'مرداد' },
+  { num: '06', name: 'شهریور' },
+  { num: '07', name: 'مهر' },
+  { num: '08', name: 'آبان' },
+  { num: '09', name: 'آذر' },
+  { num: '10', name: 'دی' },
+  { num: '11', name: 'بهمن' },
+  { num: '12', name: 'اسفند' },
 ];
+
+export const PERSIAN_YEARS: { year: string; label: string }[] = [
+  { year: '1405', label: 'سال ۱۴۰۵' },
+  { year: '1404', label: 'سال ۱۴۰۴' },
+  { year: '1403', label: 'سال ۱۴۰۳' },
+];
+
+export function toPersianDigits(input: string | number): string {
+  const str = String(input);
+  const map: Record<string, string> = {
+    '0': '۰',
+    '1': '۱',
+    '2': '۲',
+    '3': '۳',
+    '4': '۴',
+    '5': '۵',
+    '6': '۶',
+    '7': '۷',
+    '8': '۸',
+    '9': '۹',
+  };
+  return str.replace(/[0-9]/g, (d) => map[d] || d);
+}
+
+export function toEnglishDigits(input: string): string {
+  const map: Record<string, string> = {
+    '۰': '0',
+    '۱': '1',
+    '۲': '2',
+    '۳': '3',
+    '۴': '4',
+    '۵': '5',
+    '۶': '6',
+    '۷': '7',
+    '۸': '8',
+    '۹': '9',
+  };
+  return input.replace(/[۰-۹]/g, (d) => map[d] || d);
+}
+
+/**
+ * Generates Persian month options for selectors (covering 1405 and 1404).
+ */
+export const PERSIAN_MONTHS: { key: string; label: string }[] = [
+  ...PERSIAN_MONTH_NAMES.slice()
+    .reverse()
+    .map((m) => ({
+      key: `1405-${m.num}`,
+      label: `${m.name} ۱۴۰۵`,
+    })),
+  ...PERSIAN_MONTH_NAMES.slice()
+    .reverse()
+    .map((m) => ({
+      key: `1404-${m.num}`,
+      label: `${m.name} ۱۴۰۴`,
+    })),
+];
+
+export function getPersianMonthLabel(monthKey: string): string {
+  if (!monthKey || monthKey === 'all') return 'همه ماه‌ها';
+  const found = PERSIAN_MONTHS.find((m) => m.key === monthKey);
+  if (found) return found.label;
+  const [y, m] = monthKey.split('-');
+  const mObj = PERSIAN_MONTH_NAMES.find((item) => item.num === m);
+  if (y && mObj) {
+    return `${mObj.name} ${toPersianDigits(y)}`;
+  }
+  return monthKey;
+}
+
+/**
+ * Converts a Gregorian YYYY-MM-DD or ISO date string to a Persian month key (e.g., "1405-09").
+ */
+export function dateToPersianMonthKey(isoOrDate: string): string {
+  try {
+    const d = isoOrDate ? new Date(isoOrDate) : new Date();
+    if (isNaN(d.getTime())) return '1405-09';
+    const parts = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
+      year: 'numeric',
+      month: '2-digit',
+    }).formatToParts(d);
+    const yearPart = parts.find((p) => p.type === 'year')?.value || '۱۴۰۵';
+    const monthPart = parts.find((p) => p.type === 'month')?.value || '۰۹';
+    const enYear = toEnglishDigits(yearPart);
+    const enMonth = toEnglishDigits(monthPart).padStart(2, '0');
+    return `${enYear}-${enMonth}`;
+  } catch {
+    return '1405-09';
+  }
+}
 
 export function formatNumber(value: number, maxFractionDigits = 0): string {
   if (!Number.isFinite(value)) return '0';
@@ -134,6 +350,7 @@ export function formatPersianDateTime(iso: string): string {
     const date = new Date(iso);
     if (isNaN(date.getTime())) return iso;
     return new Intl.DateTimeFormat('fa-IR', {
+      year: 'numeric',
       month: 'short',
       day: 'numeric',
       hour: '2-digit',

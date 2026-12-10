@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Bell,
+  Calendar,
   Check,
   Copy,
   Fingerprint,
@@ -15,10 +16,12 @@ import {
   AVATAR_COLORS,
   decodeProfileSyncKey,
   encodeProfileSyncKey,
+  formatPersianDate,
   generateDiscriminatorTag,
   generateUUID,
 } from '../utils/formatters';
 import { notificationService } from '../services/notificationService';
+import { APP_VERSION_CODE, APP_VERSION_NAME, toPersianVersionText } from '../version';
 
 interface ProfileAndOnboardingModalProps {
   isOpen: boolean;
@@ -129,7 +132,8 @@ export const ProfileAndOnboardingModal: React.FC<
     if (!displayName.trim()) return;
 
     const profile: UserProfile = {
-      userId: !isInitialOnboarding && currentUser ? currentUser.userId : previewId,
+      userId:
+        !isInitialOnboarding && currentUser ? currentUser.userId : previewId,
       displayName: displayName.trim(),
       tag: !isInitialOnboarding && currentUser ? currentUser.tag : previewTag,
       avatarColor,
@@ -139,7 +143,7 @@ export const ProfileAndOnboardingModal: React.FC<
           : [],
       browserNotificationsEnabled: browserNotifEnabled,
       createdAt:
-        !isInitialOnboarding && currentUser
+        !isInitialOnboarding && currentUser && currentUser.createdAt
           ? currentUser.createdAt
           : new Date().toISOString(),
     };
@@ -206,12 +210,23 @@ export const ProfileAndOnboardingModal: React.FC<
                 )}
               </div>
               {!isInitialOnboarding && (
-                <div className="flex items-center gap-1 text-[11px] text-slate-400 dark:text-slate-500">
-                  <Fingerprint className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate font-mono" dir="ltr">
-                    {previewId}
-                  </span>
-                </div>
+                <>
+                  <div className="flex items-center gap-1 text-[11px] text-slate-400 dark:text-slate-500">
+                    <Fingerprint className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate font-mono" dir="ltr">
+                      {previewId}
+                    </span>
+                  </div>
+                  {currentUser?.createdAt && (
+                    <div className="flex items-center gap-1 text-[11px] text-teal-700 dark:text-teal-400 font-medium pt-0.5">
+                      <Calendar className="w-3 h-3 shrink-0" />
+                      <span>
+                        تاریخ عضویت در هم‌حساب:{' '}
+                        {formatPersianDate(currentUser.createdAt)}
+                      </span>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -394,6 +409,14 @@ export const ProfileAndOnboardingModal: React.FC<
                 ? 'شروع استفاده از هم‌حساب'
                 : 'ذخیره و بروزرسانی در تمام گروه‌ها'}
             </button>
+          </div>
+
+          {/* App Version Footer (Synced with package.json & Google Play TWA) */}
+          <div className="pt-2 border-t border-stone-100 dark:border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400 dark:text-slate-500">
+            <span>اپلیکیشن هم‌حساب</span>
+            <span className="font-mono font-semibold">
+              {toPersianVersionText(APP_VERSION_NAME, APP_VERSION_CODE)}
+            </span>
           </div>
         </form>
       </div>

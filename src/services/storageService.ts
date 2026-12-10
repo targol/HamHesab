@@ -2,11 +2,18 @@ import {
   ActivityLogItem,
   AppDatabase,
   AppNotification,
+  CustomCategory,
   Group,
   RecurringExpenseTemplate,
   Transaction,
   UserProfile,
 } from '../types';
+import { STORAGE_SCHEMA_VERSION } from '../version';
+import {
+  dateToPersianMonthKey,
+  generateInviteCode,
+  getDefaultGroupCategories,
+} from '../utils/formatters';
 
 const STORAGE_KEY = 'hamhesab_production_v1';
 
@@ -15,6 +22,7 @@ const STORAGE_KEY = 'hamhesab_production_v1';
  * Starts with an empty database so first launch prompts frictionless onboarding.
  */
 const CLEAN_PRODUCTION_DB: AppDatabase = {
+  schemaVersion: STORAGE_SCHEMA_VERSION,
   users: [],
   currentUserId: '',
   hasCompletedOnboarding: false,
@@ -25,6 +33,67 @@ const CLEAN_PRODUCTION_DB: AppDatabase = {
   notifications: [],
   selectedGroupId: '',
 };
+
+/**
+ * Non-destructive local storage migration across app versions.
+ * Preserves 100% of existing user identity, groups, transactions, and logs
+ * while safely backfilling any newly added fields (createdAt, inviteCode, joinedAt, customCategories).
+ */
+export function migrateLocalStorage(rawParsed: Partial<AppDatabase>): AppDatabase {
+  const now = new Date().toISOString();
+
+  const users: UserProfile[] = Array.isArray(rawParsed.users)
+    ? rawParsed.users.map((u) => ({
+        ...u,
+        createdAt: u.createdAt || now,
+        mutedGroupIds: Array.isArray(u.mutedGroupIds) ? u.mutedGroupIds : [],
+        browserNotificationsEnabled: Boolean(u.browserNotificationsEnabled),
+      }))
+    : [];
+
+  const groups: Group[] = Array.isArray(rawParsed.groups)
+    ? rawParsed.groups.map((g) => ({
+        ...g,
+        inviteCode: g.inviteCode || generateInviteCode('HAM'),
+        createdAt: g.createdAt || now,
+        members: Array.isArray(g.members)
+          ? g.members.map((m) => ({
+              ...m,
+              joinedAt: m.joinedAt || (m.linkedUserId ? g.createdAt || now : undefined),
+            }))
+          : [],
+        customCategories:
+          Array.isArray(g.customCategories) && g.customCategories.length > 0
+            ? g.customCategories
+            : getDefaultGroupCategories(g.id),
+      }))
+    : [];
+
+  const transactions: Transaction[] = Array.isArray(rawParsed.transactions)
+    ? rawParsed.transactions.map((t) => ({
+        ...t,
+        date: t.date || (t.createdAt ? t.createdAt.slice(0, 10) : now.slice(0, 10)),
+        createdAt: t.createdAt || now,
+        persianMonthKey:
+          t.persianMonthKey || dateToPersianMonthKey(t.date || t.createdAt || now),
+      }))
+    : [];
+
+  return {
+    schemaVersion: STORAGE_SCHEMA_VERSION,
+    users,
+    currentUserId: rawParsed.currentUserId || '',
+    hasCompletedOnboarding: Boolean(rawParsed.hasCompletedOnboarding),
+    groups,
+    transactions,
+    recurringTemplates: Array.isArray(rawParsed.recurringTemplates)
+      ? rawParsed.recurringTemplates
+      : [],
+    activityLogs: Array.isArray(rawParsed.activityLogs) ? rawParsed.activityLogs : [],
+    notifications: Array.isArray(rawParsed.notifications) ? rawParsed.notifications : [],
+    selectedGroupId: rawParsed.selectedGroupId || '',
+  };
+}
 
 export interface CloudSyncResult<T = unknown> {
   ok: boolean;
@@ -80,6 +149,17 @@ export interface IStorageService {
     groupId: string,
     params: { transactionId?: string; recurringId?: string }
   ): Promise<CloudSyncResult>;
+  saveCategoryInCloud(
+    groupId: string,
+    category: CustomCategory,
+    isEdit: boolean,
+    previousNameFa?: string,
+    log?: ActivityLogItem
+  ): Promise<CloudSyncResult>;
+  deleteCategoryInCloud(
+    groupId: string,
+    categoryId: string
+  ): Promise<CloudSyncResult>;
   pollNotificationsFromCloud(userId: string): Promise<AppNotification[] | null>;
   markNotificationsReadInCloud(
     userId: string,
@@ -105,20 +185,12 @@ class SmartCloudflareD1StorageService implements IStorageService {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(CLEAN_PRODUCTION_DB));
         return structuredClone(CLEAN_PRODUCTION_DB);
       }
-      const parsed = JSON.parse(raw) as AppDatabase;
-      return {
-        users: Array.isArray(parsed.users) ? parsed.users : [],
-        currentUserId: parsed.currentUserId || '',
-        hasCompletedOnboarding: Boolean(parsed.hasCompletedOnboarding),
-        groups: Array.isArray(parsed.groups) ? parsed.groups : [],
-        transactions: Array.isArray(parsed.transactions) ? parsed.transactions : [],
-        recurringTemplates: Array.isArray(parsed.recurringTemplates)
-          ? parsed.recurringTemplates
-          : [],
-        activityLogs: Array.isArray(parsed.activityLogs) ? parsed.activityLogs : [],
-        notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
-        selectedGroupId: parsed.selectedGroupId || '',
-      };
+      const parsed = JSON.parse(raw) as Partial<AppDatabase>;
+      const migrated = migrateLocalStorage(parsed);
+      if (parsed.schemaVersion !== STORAGE_SCHEMA_VERSION) {
+        this.setLocalDb(migrated);
+      }
+      return migrated;
     } catch {
       return structuredClone(CLEAN_PRODUCTION_DB);
     }
@@ -126,7 +198,10 @@ class SmartCloudflareD1StorageService implements IStorageService {
 
   private setLocalDb(db: AppDatabase): void {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ ...db, schemaVersion: STORAGE_SCHEMA_VERSION })
+      );
     } catch {
       // Ignore quota errors
     }
@@ -146,7 +221,6 @@ class SmartCloudflareD1StorageService implements IStorageService {
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
-        // Vite preview server or static host returned HTML instead of Cloudflare Pages Function
         this.d1Available = false;
         return { ok: true, mode: 'local', data: null };
       }
@@ -170,7 +244,6 @@ class SmartCloudflareD1StorageService implements IStorageService {
       this.d1Available = true;
       return { ok: true, mode: 'd1', data: json as T };
     } catch {
-      // Network unreachable -> cleanly fall back to localStorage
       this.d1Available = false;
       return { ok: true, mode: 'local', data: null };
     }
@@ -195,17 +268,31 @@ class SmartCloudflareD1StorageService implements IStorageService {
       ),
     ]);
 
-    if (groupsRes.ok && groupsRes.mode === 'd1' && groupsRes.data && Array.isArray(groupsRes.data.groups)) {
-      const cloudGroups = groupsRes.data.groups;
+    if (
+      groupsRes.ok &&
+      groupsRes.mode === 'd1' &&
+      groupsRes.data &&
+      Array.isArray(groupsRes.data.groups)
+    ) {
+      const localGroupMap = new Map(local.groups.map((g) => [g.id, g]));
+      const cloudGroups = groupsRes.data.groups.map((cg) => {
+        const lg = localGroupMap.get(cg.id);
+        return {
+          ...cg,
+          inviteCode: cg.inviteCode || lg?.inviteCode || generateInviteCode('HAM'),
+          customCategories:
+            Array.isArray(cg.customCategories) && cg.customCategories.length > 0
+              ? cg.customCategories
+              : lg?.customCategories || getDefaultGroupCategories(cg.id),
+        };
+      });
       const cloudGroupIds = new Set(cloudGroups.map((g) => g.id));
 
-      // Preserve any local groups created offline or not yet in cloud so a created group is never lost
       const unsyncedLocalGroups = local.groups.filter(
         (lg) => !cloudGroupIds.has(lg.id)
       );
       const mergedGroups = [...unsyncedLocalGroups, ...cloudGroups];
 
-      // Background sync any unsynced local groups to D1
       const currentUser = local.users.find((u) => u.userId === local.currentUserId);
       if (currentUser && unsyncedLocalGroups.length > 0) {
         for (const ug of unsyncedLocalGroups) {
@@ -219,7 +306,9 @@ class SmartCloudflareD1StorageService implements IStorageService {
       const cloudTxs = groupsRes.data.transactions || [];
       const cloudTxIds = new Set(cloudTxs.map((t) => t.id));
       const unsyncedLocalTxs = local.transactions.filter(
-        (lt) => !cloudTxIds.has(lt.id) && unsyncedLocalGroups.some((g) => g.id === lt.groupId)
+        (lt) =>
+          !cloudTxIds.has(lt.id) &&
+          unsyncedLocalGroups.some((g) => g.id === lt.groupId)
       );
 
       const cloudLogs = groupsRes.data.activityLogs || [];
@@ -228,7 +317,7 @@ class SmartCloudflareD1StorageService implements IStorageService {
         (ll) => !cloudLogIds.has(ll.id)
       );
 
-      const merged: AppDatabase = {
+      const merged = migrateLocalStorage({
         ...local,
         groups: mergedGroups,
         transactions: [...unsyncedLocalTxs, ...cloudTxs],
@@ -241,7 +330,7 @@ class SmartCloudflareD1StorageService implements IStorageService {
           mergedGroups.some((g) => g.id === local.selectedGroupId)
             ? local.selectedGroupId
             : mergedGroups[0]?.id || '',
-      };
+      });
       this.setLocalDb(merged);
       return merged;
     }
@@ -379,6 +468,36 @@ class SmartCloudflareD1StorageService implements IStorageService {
     );
   }
 
+  async saveCategoryInCloud(
+    groupId: string,
+    category: CustomCategory,
+    isEdit: boolean,
+    previousNameFa?: string,
+    log?: ActivityLogItem
+  ): Promise<CloudSyncResult> {
+    return this.apiRequest(
+      `/api/groups/${encodeURIComponent(groupId)}/categories`,
+      {
+        method: isEdit ? 'PUT' : 'POST',
+        body: JSON.stringify({ category, previousNameFa, log }),
+      }
+    );
+  }
+
+  async deleteCategoryInCloud(
+    groupId: string,
+    categoryId: string
+  ): Promise<CloudSyncResult> {
+    return this.apiRequest(
+      `/api/groups/${encodeURIComponent(
+        groupId
+      )}/categories?categoryId=${encodeURIComponent(categoryId)}`,
+      {
+        method: 'DELETE',
+      }
+    );
+  }
+
   async pollNotificationsFromCloud(
     userId: string
   ): Promise<AppNotification[] | null> {
@@ -405,7 +524,7 @@ class SmartCloudflareD1StorageService implements IStorageService {
     if (!group) throw new Error('گروه مورد نظر یافت نشد.');
 
     const payload = {
-      version: 3,
+      version: STORAGE_SCHEMA_VERSION,
       exportedAt: new Date().toISOString(),
       group,
       transactions: db.transactions.filter((t) => t.groupId === groupId),
@@ -432,7 +551,15 @@ class SmartCloudflareD1StorageService implements IStorageService {
     }
 
     const db = this.getLocalDb();
-    const importedGroup: Group = parsed.group;
+    const importedGroup: Group = {
+      ...parsed.group,
+      inviteCode: parsed.group.inviteCode || generateInviteCode('HAM'),
+      customCategories:
+        Array.isArray(parsed.group.customCategories) &&
+        parsed.group.customCategories.length > 0
+          ? parsed.group.customCategories
+          : getDefaultGroupCategories(parsed.group.id),
+    };
     const incomingTxs: Transaction[] = Array.isArray(parsed.transactions)
       ? parsed.transactions
       : [];

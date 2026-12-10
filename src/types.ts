@@ -6,7 +6,7 @@ export type TransactionType = 'expense' | 'transfer' | 'income';
 
 export type SplitMethod = 'equal' | 'exact' | 'percentage' | 'shares';
 
-export type CategoryId =
+export type DefaultCategoryId =
   | 'food'
   | 'housing'
   | 'transport'
@@ -14,6 +14,18 @@ export type CategoryId =
   | 'entertainment'
   | 'bills'
   | 'other';
+
+export type CategoryId = string;
+
+export interface CustomCategory {
+  id: string;
+  groupId: string;
+  nameFa: string;
+  colorHex: string;
+  iconName: string;
+  isDefault?: boolean;
+  createdAt?: string;
+}
 
 export type PermissionMode = 'open' | 'restricted';
 
@@ -24,7 +36,7 @@ export interface UserProfile {
   avatarColor: string;      // Hex color
   mutedGroupIds: string[];  // Per-group mute toggle for notifications
   browserNotificationsEnabled?: boolean;
-  createdAt: string;
+  createdAt: string;        // Automatic app membership timestamp
 }
 
 export interface Member {
@@ -37,6 +49,7 @@ export interface Member {
   isArchived?: boolean;
   defaultPercentage?: number; // Used in household mode (e.g. 60, 40)
   defaultShares?: number;     // Optional share weight
+  joinedAt?: string;          // Automatic timestamp when member joined/claimed slot in group
 }
 
 export interface PayerEntry {
@@ -61,7 +74,7 @@ export interface Transaction {
   currency: CurrencyCode;
   exchangeRate: number; // 1 unit of `currency` = `exchangeRate` units of group's `baseCurrency`
   baseAmount: number; // amount * exchangeRate (in group's baseCurrency)
-  date: string; // ISO date string or YYYY-MM-DD
+  date: string; // ISO date string or YYYY-MM-DD (Editable transaction date)
   persianMonthKey?: string; // e.g. '1405-09'
   payers: PayerEntry[];
   splitMethod: SplitMethod;
@@ -69,7 +82,7 @@ export interface Transaction {
   note?: string;
   createdByMemberId: string;
   createdByUserId?: string;
-  createdAt: string;
+  createdAt: string; // Automatic registration timestamp
   updatedAt?: string;
   isDeleted?: boolean;
   deletedAt?: string;
@@ -147,18 +160,19 @@ export interface AppNotification {
 
 export interface Group {
   id: string;
-  inviteCode: string; // Unique shareable invite code
+  inviteCode: string; // Unique shareable invite code (Always visible)
   name: string;
   description?: string;
   type: GroupType;
   baseCurrency: CurrencyCode;
   permissionMode: PermissionMode;
   members: Member[];
+  customCategories?: CustomCategory[]; // Default + custom/edited categories per group
   defaultSplitMethod: SplitMethod;
   creatorUserId: string;
   isArchived?: boolean; // Read-Only archived state
   archivedAt?: string;
-  createdAt: string;
+  createdAt: string; // Automatic group creation date
   activeMemberId: string; // Local participantId representing the current viewing user in this group
 }
 
@@ -189,4 +203,5 @@ export interface AppDatabase {
   activityLogs: ActivityLogItem[];
   notifications: AppNotification[];
   selectedGroupId: string;
+  schemaVersion?: number;
 }

@@ -7,10 +7,10 @@ import {
 } from 'lucide-react';
 import { ActivityLogItem, Group, Transaction } from '../types';
 import {
-  CATEGORIES,
   formatActorNameInGroup,
   formatCurrency,
   formatPersianDateTime,
+  getCategoryMeta,
   stripDiscriminatorTag,
 } from '../utils/formatters';
 import { canMemberModifyTransaction } from '../utils/financeEngine';
@@ -167,7 +167,7 @@ export const HistoryAndTrashView: React.FC<HistoryAndTrashViewProps> = ({
                         {formatCurrency(tx.amount, tx.currency)}
                       </span>
                       <span>·</span>
-                      <span>{CATEGORIES[tx.category]?.nameFa || 'سایر'}</span>
+                      <span>{getCategoryMeta(tx.category, group).nameFa}</span>
                       <span>·</span>
                       <span>حذف توسط {deletedByName}</span>
                       {tx.deletedAt && (

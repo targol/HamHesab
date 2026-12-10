@@ -29,6 +29,7 @@ import {
   AppDatabase,
   AppNotification,
   CategoryId,
+  CustomCategory,
   Group,
   Member,
   RecurringExpenseTemplate,
@@ -40,20 +41,26 @@ import {
 import { storageService } from './services/storageService';
 import { notificationService } from './services/notificationService';
 import {
-  CATEGORIES,
   PERSIAN_MONTHS,
+  dateToPersianMonthKey,
   formatCurrency,
   formatMemberDisplayName,
   formatPersianDate,
+  formatPersianDateTime,
+  getCategoryMeta,
   getDefaultExchangeRate,
+  getGroupCategories,
 } from './utils/formatters';
 import {
   buildPersianShareSummaryText,
   calculateGroupBalances,
   canMemberModifyTransaction,
   computeSplitsForAmount,
+  getTransactionMonthKey,
+  isCategoryUsedInGroup,
   simplifyGroupDebts,
 } from './utils/financeEngine';
+import { exportGroupToExcel } from './utils/excelExport';
 import { TransactionModal } from './components/TransactionModal';
 import { NewGroupModal } from './components/NewGroupModal';
 import { BalancesView } from './components/BalancesView';
@@ -296,11 +303,15 @@ export default function App() {
   const filteredTransactions = useMemo(() => {
     return groupTransactions.filter((tx) => {
       if (typeFilter !== 'all' && tx.type !== typeFilter) return false;
-      if (categoryFilter !== 'all' && tx.category !== categoryFilter)
-        return false;
+      if (categoryFilter !== 'all') {
+        const resolved = getCategoryMeta(tx.category, currentGroup);
+        if (resolved.id !== categoryFilter && tx.category !== categoryFilter) {
+          return false;
+        }
+      }
       if (
         persianMonthFilter !== 'all' &&
-        tx.persianMonthKey !== persianMonthFilter
+        getTransactionMonthKey(tx) !== persianMonthFilter
       )
         return false;
       if (searchQuery.trim()) {
@@ -313,6 +324,7 @@ export default function App() {
     });
   }, [
     groupTransactions,
+    currentGroup,
     typeFilter,
     categoryFilter,
     persianMonthFilter,
@@ -503,6 +515,7 @@ export default function App() {
       return;
     }
 
+    const nowIso = new Date().toISOString();
     let claimedMemberId = '';
     let newParticipantId: string | undefined;
     let updatedMembers: Member[] = [];
@@ -517,6 +530,7 @@ export default function App() {
               linkedUserId: currentUser.userId,
               linkedUserTag: currentUser.tag,
               avatarColor: currentUser.avatarColor,
+              joinedAt: m.joinedAt || nowIso,
             }
           : m
       );
@@ -531,6 +545,7 @@ export default function App() {
         isAdmin: false,
         defaultPercentage: 0,
         defaultShares: 1,
+        joinedAt: nowIso,
       };
       claimedMemberId = newMember.id;
       updatedMembers = [...targetGroup.members, newMember];
@@ -1008,7 +1023,9 @@ export default function App() {
       baseAmount: s.amountBase,
       date: new Date().toISOString().slice(0, 10),
       persianMonthKey:
-        persianMonthFilter === 'all' ? '1405-09' : persianMonthFilter,
+        persianMonthFilter === 'all'
+          ? dateToPersianMonthKey(new Date().toISOString().slice(0, 10))
+          : persianMonthFilter,
       payers: [{ memberId: s.fromMemberId, amount: s.amountBase }],
       splitMethod: 'exact',
       splits: [{ memberId: s.toMemberId, amount: s.amountBase }],
@@ -1209,6 +1226,153 @@ export default function App() {
     );
   };
 
+  // Real Multi-Sheet RTL Excel (.xlsx) Export
+  const handleExportExcel = () => {
+    if (!currentGroup) return;
+    exportGroupToExcel(currentGroup, db.transactions, balances, settlements);
+    showToast(
+      `فایل اکسل گروه «${currentGroup.name}» با ۳ شیت فارسی دانلود شد.`
+    );
+  };
+
+  // Save (Add or Edit) Group Category + Propagate Across All Views
+  const handleSaveCategory = async (
+    category: CustomCategory,
+    isEdit: boolean,
+    previousNameFa?: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!currentGroup || currentGroup.isArchived) {
+      return { ok: false, error: 'گروه آرشیوشده قابل ویرایش نیست.' };
+    }
+
+    const currentCategories = getGroupCategories(currentGroup);
+    const exists = currentCategories.some((c) => c.id === category.id);
+    const nextCategories = exists
+      ? currentCategories.map((c) => (c.id === category.id ? category : c))
+      : [...currentCategories, category];
+
+    const updatedGroup: Group = {
+      ...currentGroup,
+      customCategories: nextCategories,
+    };
+
+    const nextTransactions = db.transactions.map((t) => {
+      if (t.groupId !== currentGroup.id) return t;
+      if (
+        t.category === category.id ||
+        (previousNameFa && t.category === previousNameFa)
+      ) {
+        return { ...t, category: category.id };
+      }
+      return t;
+    });
+
+    const nextRecurring = db.recurringTemplates.map((r) => {
+      if (r.groupId !== currentGroup.id) return r;
+      if (
+        r.category === category.id ||
+        (previousNameFa && r.category === previousNameFa)
+      ) {
+        return { ...r, category: category.id };
+      }
+      return r;
+    });
+
+    const log = createLogItem(
+      currentGroup.id,
+      'settings_change',
+      category.nameFa,
+      isEdit
+        ? `دسته‌بندی «${previousNameFa || category.nameFa}» را به «${category.nameFa}» ویرایش کرد.`
+        : `دسته‌بندی جدید «${category.nameFa}» را به گروه اضافه کرد.`
+    );
+
+    await persistDb({
+      ...db,
+      groups: db.groups.map((g) =>
+        g.id === currentGroup.id ? updatedGroup : g
+      ),
+      transactions: nextTransactions,
+      recurringTemplates: nextRecurring,
+      activityLogs: [log, ...db.activityLogs],
+    });
+
+    const cloudRes = await storageService.saveCategoryInCloud(
+      currentGroup.id,
+      category,
+      isEdit,
+      previousNameFa,
+      log
+    );
+
+    if (!cloudRes.ok && cloudRes.error) {
+      return { ok: false, error: cloudRes.error };
+    }
+    return { ok: true };
+  };
+
+  // Delete Unused Category (Enforcing Strict Deletion Guard)
+  const handleDeleteCategory = async (
+    categoryId: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!currentGroup || currentGroup.isArchived) {
+      return { ok: false, error: 'گروه آرشیوشده قابل ویرایش نیست.' };
+    }
+
+    const usage = isCategoryUsedInGroup(
+      categoryId,
+      currentGroup,
+      db.transactions,
+      db.recurringTemplates
+    );
+    if (usage.isUsed) {
+      return {
+        ok: false,
+        error:
+          'این دسته‌بندی دارای تراکنش ثبت‌شده است و قابل حذف نیست؛ می‌توانید آن را ویرایش کنید',
+      };
+    }
+
+    const cloudRes = await storageService.deleteCategoryInCloud(
+      currentGroup.id,
+      categoryId
+    );
+    if (!cloudRes.ok) {
+      return {
+        ok: false,
+        error:
+          cloudRes.error ||
+          'این دسته‌بندی دارای تراکنش ثبت‌شده است و قابل حذف نیست؛ می‌توانید آن را ویرایش کنید',
+      };
+    }
+
+    const currentCategories = getGroupCategories(currentGroup);
+    const targetCat = currentCategories.find((c) => c.id === categoryId);
+    const nextCategories = currentCategories.filter((c) => c.id !== categoryId);
+
+    const updatedGroup: Group = {
+      ...currentGroup,
+      customCategories: nextCategories,
+    };
+
+    const log = createLogItem(
+      currentGroup.id,
+      'settings_change',
+      targetCat?.nameFa || categoryId,
+      `دسته‌بندی بدون تراکنش «${targetCat?.nameFa || categoryId}» را حذف کرد.`
+    );
+
+    await persistDb({
+      ...db,
+      groups: db.groups.map((g) =>
+        g.id === currentGroup.id ? updatedGroup : g
+      ),
+      activityLogs: [log, ...db.activityLogs],
+    });
+
+    return { ok: true };
+  };
+
   // CSV Export with UTF-8 BOM
   const handleExportCsv = () => {
     if (!currentGroup) return;
@@ -1222,7 +1386,8 @@ export default function App() {
       'معادل ارز پایه',
       'پرداخت‌کننده',
       'روش تقسیم',
-      'تاریخ',
+      'تاریخ تراکنش',
+      'زمان ثبت',
       'توضیحات',
     ];
 
@@ -1239,7 +1404,7 @@ export default function App() {
           : tx.type === 'transfer'
           ? 'تسویه/انتقال'
           : 'درآمد مشترک';
-      const catFa = CATEGORIES[tx.category]?.nameFa || 'سایر';
+      const catFa = getCategoryMeta(tx.category, currentGroup).nameFa;
       return [
         `"${tx.title.replace(/"/g, '""')}"`,
         typeFa,
@@ -1251,6 +1416,7 @@ export default function App() {
         `"${payerNames}"`,
         tx.splitMethod,
         tx.date,
+        tx.createdAt,
         `"${(tx.note || '').replace(/"/g, '""')}"`,
       ].join(',');
     });
@@ -1263,7 +1429,7 @@ export default function App() {
     link.download = `hamhesab-${currentGroup.id}-transactions.csv`;
     link.click();
     URL.revokeObjectURL(url);
-    showToast('فایل اکسل (CSV) تراکنش‌ها دانلود شد.');
+    showToast('فایل CSV تراکنش‌ها دانلود شد.');
   };
 
   const myBalanceObj = currentGroup
@@ -1598,6 +1764,11 @@ export default function App() {
                     </strong>
                   </span>
                   <span aria-hidden="true">·</span>
+                  <span>
+                    تاریخ ایجاد گروه:{' '}
+                    <strong>{formatPersianDate(currentGroup.createdAt)}</strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
                   <span>ارز پایه: {currentGroup.baseCurrency}</span>
                 </div>
               </div>
@@ -1769,9 +1940,9 @@ export default function App() {
                         className="min-h-[40px] px-3 py-1.5 rounded-xl bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs font-medium"
                       >
                         <option value="all">همه دسته‌بندی‌ها</option>
-                        {Object.values(CATEGORIES).map((c) => (
+                        {getGroupCategories(currentGroup).map((c) => (
                           <option key={c.id} value={c.id}>
-                            {c.nameFa}
+                            {c.iconName} {c.nameFa}
                           </option>
                         ))}
                       </select>
@@ -1891,34 +2062,52 @@ export default function App() {
                                         )}
                                       </strong>
                                     </span>
-                                  ) : (
-                                    <>
-                                      <span>
-                                        {CATEGORIES[tx.category]?.nameFa ||
-                                          'سایر'}
-                                      </span>
-                                      <span aria-hidden="true">·</span>
-                                      <span>
-                                        {tx.type === 'income'
-                                          ? `دریافت توسط ${payerNames}`
-                                          : `پرداخت توسط ${payerNames}`}
-                                      </span>
-                                      <span aria-hidden="true">·</span>
-                                      <span>{splitMethodLabel}</span>
-                                    </>
-                                  )}
-                                  <span aria-hidden="true">·</span>
-                                  <span className="tabular-nums">
-                                    {formatPersianDate(tx.date)}
-                                  </span>
-                                </div>
+                                    ) : (
+                                      <>
+                                        <span>
+                                          {
+                                            getCategoryMeta(
+                                              tx.category,
+                                              currentGroup
+                                            ).iconName
+                                          }{' '}
+                                          {
+                                            getCategoryMeta(
+                                              tx.category,
+                                              currentGroup
+                                            ).nameFa
+                                          }
+                                        </span>
+                                        <span aria-hidden="true">·</span>
+                                        <span>
+                                          {tx.type === 'income'
+                                            ? `دریافت توسط ${payerNames}`
+                                            : `پرداخت توسط ${payerNames}`}
+                                        </span>
+                                        <span aria-hidden="true">·</span>
+                                        <span>{splitMethodLabel}</span>
+                                      </>
+                                    )}
+                                    <span aria-hidden="true">·</span>
+                                    <span className="tabular-nums font-medium text-slate-600 dark:text-slate-300">
+                                      تاریخ تراکنش: {formatPersianDate(tx.date)}
+                                    </span>
+                                    {tx.createdAt && (
+                                      <>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="tabular-nums text-[11px] text-slate-400">
+                                          ثبت: {formatPersianDateTime(tx.createdAt)}
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
 
-                                {tx.note && (
-                                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                                    یادداشت: {tx.note}
-                                  </p>
-                                )}
-                              </div>
+                                  {tx.note && (
+                                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                                      یادداشت: {tx.note}
+                                    </p>
+                                  )}
+                                </div>
                             </div>
 
                             <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0 border-t sm:border-t-0 border-stone-100 dark:border-slate-800 pt-2 sm:pt-0">
@@ -2124,6 +2313,7 @@ export default function App() {
                 myTotalShareBase={myTotalShareBase}
                 persianMonthFilter={persianMonthFilter}
                 onChangeMonthFilter={setPersianMonthFilter}
+                onExportExcel={handleExportExcel}
                 onAddRecurringTemplate={async (tpl) => {
                   if (currentGroup.isArchived) return;
                   const newRec: RecurringExpenseTemplate = {
@@ -2176,6 +2366,7 @@ export default function App() {
                 group={currentGroup}
                 currentUser={currentUser}
                 transactions={db.transactions}
+                recurringTemplates={groupRecurringTemplates}
                 onUpdateGroup={async (updatedGroup, logDesc) => {
                   const nextGroups = db.groups.map((g) =>
                     g.id === updatedGroup.id ? updatedGroup : g
@@ -2201,6 +2392,8 @@ export default function App() {
                     logObj
                   );
                 }}
+                onSaveCategory={handleSaveCategory}
+                onDeleteCategory={handleDeleteCategory}
                 onToggleArchiveGroup={handleToggleArchiveGroup}
                 onLeaveGroup={handleLeaveGroup}
                 onPermanentDeleteGroup={handlePermanentDeleteGroup}
@@ -2225,6 +2418,7 @@ export default function App() {
                   );
                 }}
                 onOpenJoinInviteModal={() => setIsJoinInviteModalOpen(true)}
+                onExportExcel={handleExportExcel}
                 onExportCsv={handleExportCsv}
                 onExportJson={() =>
                   storageService.exportGroupJson(currentGroup.id)
@@ -2291,6 +2485,10 @@ export default function App() {
           group={currentGroup}
           editingTransaction={editingTx}
           prefillTransfer={prefillTransfer}
+          onQuickAddCategory={async (newCat) => {
+            await handleSaveCategory(newCat, false);
+            showToast(`دسته‌بندی «${newCat.nameFa}» اضافه شد.`);
+          }}
           onSave={handleSaveTransaction}
         />
       )}

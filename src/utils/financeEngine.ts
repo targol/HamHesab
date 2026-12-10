@@ -2,12 +2,30 @@ import {
   CategoryId,
   Group,
   MemberBalance,
+  RecurringExpenseTemplate,
   SplitEntry,
   SplitMethod,
   SuggestedSettlement,
   Transaction,
 } from '../types';
-import { CATEGORIES, formatCurrency, formatMemberDisplayName } from './formatters';
+import {
+  PERSIAN_MONTH_NAMES,
+  dateToPersianMonthKey,
+  formatCurrency,
+  formatMemberDisplayName,
+  getCategoryMeta,
+  getGroupCategories,
+} from './formatters';
+
+/**
+ * Resolves the effective Persian month key for a transaction (using tx.persianMonthKey or deriving from tx.date)
+ */
+export function getTransactionMonthKey(tx: Transaction): string {
+  if (tx.persianMonthKey && /^\d{4}-\d{2}$/.test(tx.persianMonthKey)) {
+    return tx.persianMonthKey;
+  }
+  return dateToPersianMonthKey(tx.date || tx.createdAt);
+}
 
 /**
  * Calculates net balances, total paid out of pocket, and total personal expense share
@@ -27,7 +45,7 @@ export function calculateGroupBalances(
     (t) =>
       t.groupId === group.id &&
       !t.isDeleted &&
-      (persianMonthFilter === 'all' || t.persianMonthKey === persianMonthFilter)
+      (persianMonthFilter === 'all' || getTransactionMonthKey(t) === persianMonthFilter)
   );
 
   const balanceMap = new Map<string, MemberBalance>();
@@ -69,7 +87,6 @@ export function calculateGroupBalances(
         }
       }
     } else if (tx.type === 'transfer') {
-      // Transfer: payers[0] paid money to splits[0]
       for (const sender of tx.payers) {
         const entry = balanceMap.get(sender.memberId);
         if (entry) {
@@ -85,9 +102,6 @@ export function calculateGroupBalances(
         }
       }
     } else if (tx.type === 'income') {
-      // Shared Income / Refund:
-      // payers[] received the funds into their account (so they owe the pot -paidBase)
-      // splits[] are the beneficiaries who own a share of the income (+shareBase)
       totalGroupIncomeBase += tx.baseAmount;
 
       for (const holder of tx.payers) {
@@ -128,11 +142,9 @@ export function calculateGroupBalances(
 
 /**
  * Minimum Transactions Debt Simplification Algorithm
- * 1. First eliminates exact opposite balance pairs (1-to-1 exact settlement).
- * 2. Then matches largest debtor with largest creditor iteratively.
  */
 export function simplifyGroupDebts(balances: MemberBalance[]): SuggestedSettlement[] {
-  const EPSILON = 1; // 1 unit of base currency tolerance
+  const EPSILON = 1;
 
   const debtors = balances
     .filter((b) => b.netBalanceBase < -EPSILON)
@@ -152,7 +164,6 @@ export function simplifyGroupDebts(balances: MemberBalance[]): SuggestedSettleme
 
   const settlements: SuggestedSettlement[] = [];
 
-  // Pass 1: Exact match optimization (reduces transaction count when two members cancel out)
   for (let i = 0; i < debtors.length; i++) {
     if (debtors[i].amount <= EPSILON) continue;
     for (let j = 0; j < creditors.length; j++) {
@@ -173,7 +184,6 @@ export function simplifyGroupDebts(balances: MemberBalance[]): SuggestedSettleme
     }
   }
 
-  // Pass 2: Greedy largest-debtor to largest-creditor matching
   while (true) {
     debtors.sort((a, b) => b.amount - a.amount);
     creditors.sort((a, b) => b.amount - a.amount);
@@ -210,7 +220,7 @@ export function computeSplitsForAmount(
   totalAmount: number,
   method: SplitMethod,
   selectedMemberIds: string[],
-  customValues: Record<string, number> // exact amount, percentage, or shares per memberId
+  customValues: Record<string, number>
 ): {
   splits: SplitEntry[];
   isValid: boolean;
@@ -269,8 +279,8 @@ export function computeSplitsForAmount(
         isValid: false,
         errorMessage:
           remaining > 0
-            ? `مجموع مبالغ واردشده ${ remaining.toLocaleString('en-US') } واحد کمتر از مبلغ کل است.`
-            : `مجموع مبالغ واردشده ${ Math.abs(remaining).toLocaleString('en-US') } واحد بیشتر از مبلغ کل است.`,
+            ? `مجموع مبالغ واردشده ${remaining.toLocaleString('en-US')} واحد کمتر از مبلغ کل است.`
+            : `مجموع مبالغ واردشده ${Math.abs(remaining).toLocaleString('en-US')} واحد بیشتر از مبلغ کل است.`,
       };
     }
     return { splits, isValid: true };
@@ -310,7 +320,6 @@ export function computeSplitsForAmount(
     return { splits, isValid: true };
   }
 
-  // method === 'shares'
   let totalShares = 0;
   for (const id of selectedMemberIds) {
     totalShares += Math.max(0, Number(customValues[id] ?? 1));
@@ -343,7 +352,7 @@ export function computeSplitsForAmount(
 }
 
 /**
- * Category breakdown for analytics charts
+ * Category breakdown for analytics charts (resolves dynamic/edited group categories)
  */
 export function calculateCategoryBreakdown(
   group: Group,
@@ -353,6 +362,7 @@ export function calculateCategoryBreakdown(
   categoryId: CategoryId;
   nameFa: string;
   colorHex: string;
+  iconName: string;
   amountBase: number;
   percentage: number;
   count: number;
@@ -362,15 +372,17 @@ export function calculateCategoryBreakdown(
       t.groupId === group.id &&
       !t.isDeleted &&
       t.type === 'expense' &&
-      (persianMonthFilter === 'all' || t.persianMonthKey === persianMonthFilter)
+      (persianMonthFilter === 'all' || getTransactionMonthKey(t) === persianMonthFilter)
   );
 
   const total = expenseTxs.reduce((acc, t) => acc + t.baseAmount, 0);
-  const byCat = new Map<CategoryId, { amount: number; count: number }>();
+  const byCat = new Map<string, { amount: number; count: number }>();
 
   for (const tx of expenseTxs) {
-    const prev = byCat.get(tx.category) || { amount: 0, count: 0 };
-    byCat.set(tx.category, {
+    const meta = getCategoryMeta(tx.category, group);
+    const key = meta.id;
+    const prev = byCat.get(key) || { amount: 0, count: 0 };
+    byCat.set(key, {
       amount: prev.amount + tx.baseAmount,
       count: prev.count + 1,
     });
@@ -378,17 +390,191 @@ export function calculateCategoryBreakdown(
 
   return Array.from(byCat.entries())
     .map(([categoryId, data]) => {
-      const meta = CATEGORIES[categoryId] || CATEGORIES.other;
+      const meta = getCategoryMeta(categoryId, group);
       return {
         categoryId,
         nameFa: meta.nameFa,
         colorHex: meta.colorHex,
+        iconName: meta.iconName || '📦',
         amountBase: Math.round(data.amount),
         percentage: total > 0 ? Math.round((data.amount / total) * 100) : 0,
         count: data.count,
       };
     })
     .sort((a, b) => b.amountBase - a.amountBase);
+}
+
+/**
+ * 12-Month Annual Trend for a selected Persian year (e.g., "1405") and optional category filter
+ */
+export function calculateAnnualMonthlyTrend(
+  group: Group,
+  transactions: Transaction[],
+  persianYear: string,
+  categoryFilter: string = 'all'
+): {
+  monthKey: string;
+  monthName: string;
+  totalAmountBase: number;
+  txCount: number;
+}[] {
+  const activeExpenses = transactions.filter((t) => {
+    if (t.groupId !== group.id || t.isDeleted || t.type !== 'expense') return false;
+    if (categoryFilter !== 'all') {
+      const resolved = getCategoryMeta(t.category, group);
+      if (resolved.id !== categoryFilter && t.category !== categoryFilter) {
+        return false;
+      }
+    }
+    return true;
+  });
+
+  return PERSIAN_MONTH_NAMES.map((m) => {
+    const monthKey = `${persianYear}-${m.num}`;
+    const monthTxs = activeExpenses.filter((t) => getTransactionMonthKey(t) === monthKey);
+    const totalAmountBase = Math.round(
+      monthTxs.reduce((sum, t) => sum + t.baseAmount, 0)
+    );
+    return {
+      monthKey,
+      monthName: m.name,
+      totalAmountBase,
+      txCount: monthTxs.length,
+    };
+  });
+}
+
+export interface CategoryMoMChangeItem {
+  categoryId: string;
+  nameFa: string;
+  colorHex: string;
+  iconName: string;
+  monthAAmount: number;
+  monthBAmount: number;
+  diffAmount: number;
+  percentChange: number | null; // null when monthBAmount === 0 and monthAAmount > 0 ("جدید")
+}
+
+/**
+ * Month-over-Month (MoM) Comparison between two Persian months:
+ * monthAKey = target/current month (e.g., '1405-09')
+ * monthBKey = comparison/previous month (e.g., '1405-08')
+ */
+export function calculateMonthOverMonthComparison(
+  group: Group,
+  transactions: Transaction[],
+  monthAKey: string,
+  monthBKey: string
+): {
+  monthATotal: number;
+  monthBTotal: number;
+  diffTotal: number;
+  percentChangeTotal: number | null;
+  categoryChanges: CategoryMoMChangeItem[];
+} {
+  const activeExpenses = transactions.filter(
+    (t) => t.groupId === group.id && !t.isDeleted && t.type === 'expense'
+  );
+
+  const monthATxs = activeExpenses.filter((t) => getTransactionMonthKey(t) === monthAKey);
+  const monthBTxs = activeExpenses.filter((t) => getTransactionMonthKey(t) === monthBKey);
+
+  const monthATotal = Math.round(monthATxs.reduce((s, t) => s + t.baseAmount, 0));
+  const monthBTotal = Math.round(monthBTxs.reduce((s, t) => s + t.baseAmount, 0));
+  const diffTotal = monthATotal - monthBTotal;
+  const percentChangeTotal =
+    monthBTotal > 0
+      ? Math.round(((monthATotal - monthBTotal) / monthBTotal) * 100)
+      : monthATotal > 0
+      ? null
+      : 0;
+
+  const allCategories = getGroupCategories(group);
+  const mapA = new Map<string, number>();
+  const mapB = new Map<string, number>();
+
+  for (const tx of monthATxs) {
+    const meta = getCategoryMeta(tx.category, group);
+    mapA.set(meta.id, (mapA.get(meta.id) || 0) + tx.baseAmount);
+  }
+  for (const tx of monthBTxs) {
+    const meta = getCategoryMeta(tx.category, group);
+    mapB.set(meta.id, (mapB.get(meta.id) || 0) + tx.baseAmount);
+  }
+
+  const seenIds = new Set<string>([
+    ...allCategories.map((c) => c.id),
+    ...Array.from(mapA.keys()),
+    ...Array.from(mapB.keys()),
+  ]);
+
+  const categoryChanges: CategoryMoMChangeItem[] = [];
+  for (const catId of seenIds) {
+    const aAmt = Math.round(mapA.get(catId) || 0);
+    const bAmt = Math.round(mapB.get(catId) || 0);
+    if (aAmt === 0 && bAmt === 0) continue;
+
+    const meta = getCategoryMeta(catId, group);
+    const diff = aAmt - bAmt;
+    const pct =
+      bAmt > 0
+        ? Math.round(((aAmt - bAmt) / bAmt) * 100)
+        : aAmt > 0
+        ? null
+        : 0;
+
+    categoryChanges.push({
+      categoryId: catId,
+      nameFa: meta.nameFa,
+      colorHex: meta.colorHex,
+      iconName: meta.iconName || '📦',
+      monthAAmount: aAmt,
+      monthBAmount: bAmt,
+      diffAmount: diff,
+      percentChange: pct,
+    });
+  }
+
+  categoryChanges.sort((x, y) => Math.abs(y.diffAmount) - Math.abs(x.diffAmount));
+
+  return {
+    monthATotal,
+    monthBTotal,
+    diffTotal,
+    percentChangeTotal,
+    categoryChanges,
+  };
+}
+
+/**
+ * Strict Category Deletion Guard:
+ * Checks ALL transactions (including soft-deleted/trash items) and recurring templates
+ * in the group to see if any item references this category ID or its Persian name.
+ */
+export function isCategoryUsedInGroup(
+  categoryId: string,
+  group: Group,
+  transactions: Transaction[],
+  recurringTemplates: RecurringExpenseTemplate[]
+): { isUsed: boolean; count: number } {
+  const meta = getCategoryMeta(categoryId, group);
+  const txCount = transactions.filter(
+    (t) =>
+      t.groupId === group.id &&
+      (t.category === categoryId || t.category === meta.nameFa)
+  ).length;
+
+  const recCount = recurringTemplates.filter(
+    (r) =>
+      r.groupId === group.id &&
+      (r.category === categoryId || r.category === meta.nameFa)
+  ).length;
+
+  const totalCount = txCount + recCount;
+  return {
+    isUsed: totalCount > 0,
+    count: totalCount,
+  };
 }
 
 /**

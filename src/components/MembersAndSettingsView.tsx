@@ -1,18 +1,23 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
   ArchiveRestore,
   Bell,
+  Calendar,
   Check,
   Copy,
   Download,
+  Edit3,
+  FileSpreadsheet,
   KeyRound,
   Lock,
   LogOut,
   Plus,
   RefreshCw,
+  Share2,
   ShieldCheck,
+  Tags,
   Trash2,
   Unlock,
   Upload,
@@ -22,31 +27,50 @@ import {
 } from 'lucide-react';
 import {
   CurrencyCode,
+  CustomCategory,
   Group,
   Member,
   PermissionMode,
+  RecurringExpenseTemplate,
   Transaction,
   UserProfile,
 } from '../types';
 import {
+  CATEGORY_COLOR_OPTIONS,
+  CATEGORY_ICON_OPTIONS,
   CURRENCIES,
   formatMemberDisplayName,
+  formatPersianDate,
   generateInviteCode,
+  getGroupCategories,
 } from '../utils/formatters';
-import { doesMemberHaveTransactions } from '../utils/financeEngine';
+import {
+  doesMemberHaveTransactions,
+  isCategoryUsedInGroup,
+} from '../utils/financeEngine';
 import { notificationService } from '../services/notificationService';
 
 interface MembersAndSettingsViewProps {
   group: Group;
   currentUser: UserProfile;
   transactions: Transaction[];
+  recurringTemplates: RecurringExpenseTemplate[];
   onUpdateGroup: (updated: Group, logDesc?: string) => void;
+  onSaveCategory: (
+    category: CustomCategory,
+    isEdit: boolean,
+    previousNameFa?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteCategory: (
+    categoryId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   onToggleArchiveGroup: (group: Group) => void;
   onLeaveGroup: (group: Group) => void;
   onPermanentDeleteGroup: (group: Group) => void;
   onToggleMuteGroup: (groupId: string) => void;
   onToggleBrowserNotifications: () => void;
   onOpenJoinInviteModal: () => void;
+  onExportExcel: () => void;
   onExportCsv: () => void;
   onExportJson: () => Promise<string>;
   onImportJson: (jsonStr: string) => Promise<void>;
@@ -57,13 +81,17 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
   group,
   currentUser,
   transactions,
+  recurringTemplates,
   onUpdateGroup,
+  onSaveCategory,
+  onDeleteCategory,
   onToggleArchiveGroup,
   onLeaveGroup,
   onPermanentDeleteGroup,
   onToggleMuteGroup,
   onToggleBrowserNotifications,
   onOpenJoinInviteModal,
+  onExportExcel,
   onExportCsv,
   onExportJson,
   onImportJson,
@@ -79,8 +107,25 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
   const [shareLinkOrJson, setShareLinkOrJson] = useState('');
   const [importText, setImportText] = useState('');
   const [copiedSummary, setCopiedSummary] = useState(false);
-  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [copiedCodeOnly, setCopiedCodeOnly] = useState(false);
+  const [copiedInviteUrl, setCopiedInviteUrl] = useState(false);
   const [copiedShareCode, setCopiedShareCode] = useState(false);
+  const [showRegenerateCodeConfirm, setShowRegenerateCodeConfirm] =
+    useState(false);
+
+  // Category Manager state ("مدیریت دسته‌بندی‌ها")
+  const groupCategories = useMemo(() => getGroupCategories(group), [group]);
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(
+    null
+  );
+  const [catNameFa, setCatNameFa] = useState('');
+  const [catColorHex, setCatColorHex] = useState(
+    CATEGORY_COLOR_OPTIONS[0].hex
+  );
+  const [catIconName, setCatIconName] = useState(
+    CATEGORY_ICON_OPTIONS[0].icon
+  );
+  const [categoryError, setCategoryError] = useState<string | null>(null);
 
   // Permanent Delete Group Confirmation Modal State
   const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState(false);
@@ -93,21 +138,56 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
 
   const showNotice = (type: 'success' | 'error', text: string) => {
     setStatusMessage({ type, text });
-    setTimeout(() => setStatusMessage(null), 4000);
+    setTimeout(() => setStatusMessage(null), 5000);
   };
 
-  const handleCopyInviteLink = async () => {
-    const inviteText = `دعوت به گروه «${group.name}» در هم‌حساب\nکد دعوت: ${group.inviteCode}\nلینک اتصال: ${window.location.origin}/?invite=${group.inviteCode}`;
+  const fullInviteUrl = `${window.location.origin}/?invite=${group.inviteCode}`;
+
+  const handleCopyCodeOnly = async () => {
     try {
-      await navigator.clipboard.writeText(inviteText);
-      setCopiedInvite(true);
-      setTimeout(() => setCopiedInvite(false), 2500);
+      await navigator.clipboard.writeText(group.inviteCode);
+      setCopiedCodeOnly(true);
+      setTimeout(() => setCopiedCodeOnly(false), 2500);
     } catch {
-      // Fallback
+      // ignore
     }
   };
 
-  const handleRegenerateInviteCode = () => {
+  const handleCopyInviteLink = async () => {
+    try {
+      await navigator.clipboard.writeText(fullInviteUrl);
+      setCopiedInviteUrl(true);
+      setTimeout(() => setCopiedInviteUrl(false), 2500);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleNativeShareInvite = async () => {
+    const shareText = `دعوت به گروه «${group.name}» در اپلیکیشن هم‌حساب\nکد دعوت: ${group.inviteCode}`;
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({
+          title: `گروه «${group.name}» در هم‌حساب`,
+          text: shareText,
+          url: fullInviteUrl,
+        });
+        return;
+      } catch {
+        // User cancelled or share failed; fall back to clipboard copy
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(`${shareText}\nلینک: ${fullInviteUrl}`);
+      setCopiedInviteUrl(true);
+      setTimeout(() => setCopiedInviteUrl(false), 2500);
+      showNotice('success', 'متن و لینک دعوت در کلیپ‌بورد کپی شد.');
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleConfirmRegenerateInviteCode = () => {
     if (group.isArchived) return;
     const prefix = group.type === 'trip' ? 'TRIP' : 'HOME';
     const nextCode = generateInviteCode(prefix);
@@ -115,10 +195,118 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
       { ...group, inviteCode: nextCode },
       `کد دعوت قبلی گروه را باطل کرد و کد جدید «${nextCode}» ساخت.`
     );
+    setShowRegenerateCodeConfirm(false);
     showNotice(
       'success',
       `کد دعوت قبلی باطل شد. کد دعوت جدید گروه: ${nextCode}`
     );
+  };
+
+  // Category CRUD Handlers
+  const handleStartEditCategory = (cat: CustomCategory) => {
+    setCategoryError(null);
+    setEditingCategoryId(cat.id);
+    setCatNameFa(cat.nameFa);
+    setCatColorHex(cat.colorHex);
+    setCatIconName(cat.iconName);
+  };
+
+  const handleCancelEditCategory = () => {
+    setCategoryError(null);
+    setEditingCategoryId(null);
+    setCatNameFa('');
+    setCatColorHex(CATEGORY_COLOR_OPTIONS[0].hex);
+    setCatIconName(CATEGORY_ICON_OPTIONS[0].icon);
+  };
+
+  const handleSubmitCategoryForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCategoryError(null);
+    const trimmed = catNameFa.trim();
+    if (!trimmed) {
+      setCategoryError('لطفاً نام فارسی دسته‌بندی را وارد کنید.');
+      return;
+    }
+
+    const isDuplicateName = groupCategories.some(
+      (c) => c.nameFa === trimmed && c.id !== editingCategoryId
+    );
+    if (isDuplicateName) {
+      setCategoryError('دسته‌بندی دیگری با همین نام در گروه وجود دارد.');
+      return;
+    }
+
+    if (editingCategoryId) {
+      const existing = groupCategories.find((c) => c.id === editingCategoryId);
+      const updatedCat: CustomCategory = {
+        id: editingCategoryId,
+        groupId: group.id,
+        nameFa: trimmed,
+        colorHex: catColorHex,
+        iconName: catIconName,
+        isDefault: existing?.isDefault,
+        createdAt: existing?.createdAt || new Date().toISOString(),
+      };
+      const res = await onSaveCategory(updatedCat, true, existing?.nameFa);
+      if (!res.ok && res.error) {
+        setCategoryError(res.error);
+        return;
+      }
+      handleCancelEditCategory();
+      showNotice(
+        'success',
+        `دسته‌بندی «${trimmed}» ویرایش شد و در تمام تراکنش‌ها، نمودارها و خروجی اکسل اعمال گردید.`
+      );
+    } else {
+      const newCat: CustomCategory = {
+        id: `cat-${Date.now()}`,
+        groupId: group.id,
+        nameFa: trimmed,
+        colorHex: catColorHex,
+        iconName: catIconName,
+        isDefault: false,
+        createdAt: new Date().toISOString(),
+      };
+      const res = await onSaveCategory(newCat, false);
+      if (!res.ok && res.error) {
+        setCategoryError(res.error);
+        return;
+      }
+      handleCancelEditCategory();
+      showNotice('success', `دسته‌بندی جدید «${trimmed}» به گروه اضافه شد.`);
+    }
+  };
+
+  const handleDeleteCategoryClick = async (cat: CustomCategory) => {
+    setCategoryError(null);
+    const usage = isCategoryUsedInGroup(
+      cat.id,
+      group,
+      transactions,
+      recurringTemplates
+    );
+    if (usage.isUsed) {
+      const msg =
+        'این دسته‌بندی دارای تراکنش ثبت‌شده است و قابل حذف نیست؛ می‌توانید آن را ویرایش کنید';
+      setCategoryError(msg);
+      showNotice('error', msg);
+      return;
+    }
+
+    const res = await onDeleteCategory(cat.id);
+    if (!res.ok) {
+      const msg =
+        res.error ||
+        'این دسته‌بندی دارای تراکنش ثبت‌شده است و قابل حذف نیست؛ می‌توانید آن را ویرایش کنید';
+      setCategoryError(msg);
+      showNotice('error', msg);
+      return;
+    }
+
+    if (editingCategoryId === cat.id) {
+      handleCancelEditCategory();
+    }
+    showNotice('success', `دسته‌بندی «${cat.nameFa}» حذف شد.`);
   };
 
   const handleAddMember = (e: React.FormEvent) => {
@@ -286,82 +474,164 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
         </div>
       )}
 
-      {/* Invite Link & Group Isolation Banner */}
+      {/* ========================================================================
+          FEATURE 2: Always-Visible Invite Code & Link (کد و لینک دعوت گروه)
+         ======================================================================== */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
               <KeyRound className="w-5 h-5 text-teal-600 dark:text-teal-400" />
-              <span>لینک و کد دعوت اختصاصی گروه</span>
+              <span>کد و لینک دعوت گروه</span>
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              این گروه کاملاً خصوصی است و فقط کاربرانی که با این کد دعوت عضو شوند به آن دسترسی دارند.
+              این کد دعوت همیشه در دسترس است. دوستانتان با وارد کردن این کد یا باز کردن لینک دعوت می‌توانند جایگاه خود را متصل کنند.
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={onOpenJoinInviteModal}
-            className="min-h-[40px] px-3.5 py-2 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 whitespace-nowrap"
-          >
-            <KeyRound className="w-3.5 h-3.5 text-teal-600" />
-            <span>پیوستن به گروه دیگر با کد دعوت</span>
-          </button>
-        </div>
-
-        <div className="p-4 rounded-xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700 flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-1">
-            <div className="text-xs text-slate-500 dark:text-slate-400">
-              کد دعوت فعال گروه «{group.name}»:
-            </div>
-            <div
-              className="text-lg sm:text-xl font-mono font-extrabold text-teal-700 dark:text-teal-400 tracking-wider"
-              dir="ltr"
-            >
-              {group.inviteCode}
-            </div>
-          </div>
-
           <div className="flex flex-wrap items-center gap-2">
+            <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1 bg-stone-100 dark:bg-slate-800 px-3 py-1.5 rounded-xl">
+              <Calendar className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+              <span>تاریخ ایجاد گروه: {formatPersianDate(group.createdAt)}</span>
+            </span>
+
             <button
               type="button"
-              onClick={handleCopyInviteLink}
-              className="min-h-[40px] px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              onClick={onOpenJoinInviteModal}
+              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5 whitespace-nowrap"
             >
-              {copiedInvite ? (
+              <KeyRound className="w-3.5 h-3.5 text-teal-600" />
+              <span>پیوستن به گروه دیگر با کد دعوت</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 p-4 rounded-xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700 items-center">
+          {/* Readable Invite Code + One-Click Copy Code */}
+          <div className="md:col-span-4 flex items-center justify-between gap-3 p-3 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700">
+            <div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                کد دعوت اختصاصی:
+              </div>
+              <div
+                className="text-lg font-mono font-extrabold text-teal-700 dark:text-teal-400 tracking-wider mt-0.5"
+                dir="ltr"
+              >
+                {group.inviteCode}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleCopyCodeOnly}
+              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-teal-50 dark:bg-teal-950/50 hover:bg-teal-100 dark:hover:bg-teal-900/60 text-teal-700 dark:text-teal-300 text-xs font-bold flex items-center gap-1.5 shrink-0 transition-colors"
+            >
+              {copiedCodeOnly ? (
                 <>
-                  <Check className="w-4 h-4" />
-                  <span>لینک و کد دعوت کپی شد!</span>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>کد کپی شد</span>
                 </>
               ) : (
                 <>
-                  <Copy className="w-4 h-4" />
-                  <span>کپی لینک و کد دعوت</span>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>کپی کد</span>
                 </>
               )}
             </button>
+          </div>
 
+          {/* Full Shareable Invite URL + Copy Link + Native Web Share */}
+          <div className="md:col-span-8 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 p-3 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700">
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                لینک مستقیم دعوت به گروه:
+              </div>
+              <div
+                className="text-xs font-mono text-slate-700 dark:text-slate-300 truncate mt-0.5"
+                dir="ltr"
+              >
+                {fullInviteUrl}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleCopyInviteLink}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                {copiedInviteUrl ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" />
+                    <span>لینک کپی شد!</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="w-3.5 h-3.5" />
+                    <span>کپی لینک دعوت</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleNativeShareInvite}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              >
+                <Share2 className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
+                <span>اشتراک‌گذاری</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Regenerate Invite Code with Confirmation */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            در صورت افشای ناخواسته کد دعوت، می‌توانید کد قبلی را باطل کرده و کد جدید بسازید.
+          </span>
+
+          {!showRegenerateCodeConfirm ? (
             <button
               type="button"
               disabled={Boolean(group.isArchived)}
-              onClick={handleRegenerateInviteCode}
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/30 border border-stone-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-rose-600 disabled:opacity-40 flex items-center gap-1.5 transition-colors whitespace-nowrap"
+              onClick={() => setShowRegenerateCodeConfirm(true)}
+              className="min-h-[36px] px-3 py-1.5 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-rose-600 disabled:opacity-40 flex items-center gap-1.5 transition-colors whitespace-nowrap"
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              <span>ساخت لینک جدید / باطل کردن قبلی</span>
+              <span>ساخت کد جدید (باطل کردن کد قبلی)</span>
             </button>
-          </div>
+          ) : (
+            <div className="flex items-center gap-2 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 px-3 py-1.5 rounded-xl">
+              <span className="text-xs font-semibold text-rose-800 dark:text-rose-300">
+                کد قبلی باطل شود؟
+              </span>
+              <button
+                type="button"
+                onClick={handleConfirmRegenerateInviteCode}
+                className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+              >
+                بله، ساخت کد جدید
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowRegenerateCodeConfirm(false)}
+                className="px-2 py-1 text-xs text-slate-600 dark:text-slate-300"
+              >
+                انصراف
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Column 1: Participants, Claiming Status (🟢 متصل vs ⚪ آفلاین) & Lifecycle Actions (7 cols) */}
+        {/* Column 1: Participants, Category Manager & Lifecycle Actions (7 cols) */}
         <div className="lg:col-span-7 space-y-6">
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-5 sm:p-6 space-y-5">
             <div className="border-b border-stone-100 dark:border-slate-800 pb-4">
               <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                 <Users className="w-5 h-5 text-teal-600 dark:text-teal-400" />
-                <span>اشتراک‌گذاری و اعضای گروه (وضعیت اتصال هویت)</span>
+                <span>اعضای گروه، وضعیت اتصال و تاریخ عضویت</span>
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                 اعضای جدید ابتدا به صورت «⚪ آفلاین» ثبت می‌شوند تا زمانی که با کد دعوت وارد شده و جایگاه خود را متصل («🟢 متصل») کنند.
@@ -383,6 +653,9 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                   m,
                   group.members
                 );
+                const joinedDateLabel = isClaimed
+                  ? formatPersianDate(m.joinedAt || group.createdAt)
+                  : '';
 
                 return (
                   <div
@@ -406,6 +679,11 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                         ) : (
                           <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
                             ⚪ آفلاین (در انتظار اتصال)
+                          </span>
+                        )}
+                        {joinedDateLabel && (
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                            (عضویت در گروه: {joinedDateLabel})
                           </span>
                         )}
                         {isMe && (
@@ -537,6 +815,194 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
             )}
           </div>
 
+          {/* ========================================================================
+              FEATURE 5: Customizable & Editable Expense Categories ("مدیریت دسته‌بندی‌ها")
+             ======================================================================== */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-5 sm:p-6 space-y-5">
+            <div className="border-b border-stone-100 dark:border-slate-800 pb-4">
+              <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <Tags className="w-5 h-5 text-teal-600 dark:text-teal-400" />
+                <span>مدیریت دسته‌بندی‌ها (افزودن، ویرایش و حفاظت از سوابق)</span>
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                ویرایش نام، رنگ یا نماد هر دسته‌بندی بلافاصله در تمامی تراکنش‌های قبلی و فعلی، نمودارها و خروجی اکسل اعمال می‌شود. دسته‌بندی‌های دارای تراکنش قابل حذف نیستند.
+              </p>
+            </div>
+
+            {categoryError && (
+              <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>{categoryError}</span>
+              </div>
+            )}
+
+            {/* Add / Edit Category Form */}
+            {!group.isArchived && (
+              <form
+                onSubmit={handleSubmitCategoryForm}
+                className="p-4 rounded-xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700 space-y-3"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                    {editingCategoryId
+                      ? 'ویرایش دسته‌بندی انتخاب‌شده (اعمال در کل گروه)'
+                      : 'افزودن دسته‌بندی سفارشی جدید'}
+                  </span>
+                  {editingCategoryId && (
+                    <button
+                      type="button"
+                      onClick={handleCancelEditCategory}
+                      className="text-xs text-slate-500 hover:text-slate-800"
+                    >
+                      لغو ویرایش
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                  <div className="sm:col-span-6">
+                    <input
+                      type="text"
+                      value={catNameFa}
+                      onChange={(e) => setCatNameFa(e.target.value)}
+                      placeholder="نام فارسی دسته‌بندی (مثلاً: کافه، دارو و درمان...)"
+                      className="w-full min-h-[40px] px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-3">
+                    <select
+                      value={catIconName}
+                      onChange={(e) => setCatIconName(e.target.value)}
+                      aria-label="نماد دسته‌بندی"
+                      className="w-full min-h-[40px] px-2.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs"
+                    >
+                      {CATEGORY_ICON_OPTIONS.map((item) => (
+                        <option key={item.icon} value={item.icon}>
+                          {item.icon} {item.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-3">
+                    <select
+                      value={catColorHex}
+                      onChange={(e) => setCatColorHex(e.target.value)}
+                      aria-label="رنگ دسته‌بندی"
+                      className="w-full min-h-[40px] px-2.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs font-semibold"
+                    >
+                      {CATEGORY_COLOR_OPTIONS.map((c) => (
+                        <option key={c.hex} value={c.hex}>
+                          رنگ {c.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                    <span>پیش‌نمایش:</span>
+                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 font-semibold">
+                      <span
+                        className="w-2.5 h-2.5 rounded-xs"
+                        style={{ backgroundColor: catColorHex }}
+                      />
+                      <span>{catIconName}</span>
+                      <span>{catNameFa.trim() || 'نام دسته‌بندی'}</span>
+                    </span>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="min-h-[38px] px-4 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    {editingCategoryId ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>ذخیره ویرایش</span>
+                      </>
+                    ) : (
+                      <>
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>افزودن دسته‌بندی</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {/* Categories List */}
+            <div className="divide-y divide-stone-100 dark:divide-slate-800">
+              {groupCategories.map((cat) => {
+                const usage = isCategoryUsedInGroup(
+                  cat.id,
+                  group,
+                  transactions,
+                  recurringTemplates
+                );
+
+                return (
+                  <div
+                    key={cat.id}
+                    className="py-3 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <span
+                        className="w-3.5 h-3.5 rounded-xs shrink-0"
+                        style={{ backgroundColor: cat.colorHex }}
+                      />
+                      <span className="text-base">{cat.iconName}</span>
+                      <div>
+                        <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                          {cat.nameFa}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {usage.isUsed
+                            ? `${usage.count} مورد ثبت‌شده (محافظت‌شده در برابر حذف)`
+                            : 'بدون تراکنش ثبت‌شده (قابل حذف یا ویرایش)'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {!group.isArchived && (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditCategory(cat)}
+                          className="min-h-[34px] px-2.5 py-1 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span>ویرایش</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCategoryClick(cat)}
+                          className={`min-h-[34px] px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1 transition-colors ${
+                            usage.isUsed
+                              ? 'bg-stone-100 dark:bg-slate-800/60 text-slate-400 hover:text-rose-600'
+                              : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100'
+                          }`}
+                          title={
+                            usage.isUsed
+                              ? 'این دسته‌بندی دارای تراکنش ثبت‌شده است و قابل حذف نیست؛ می‌توانید آن را ویرایش کنید'
+                              : 'حذف دسته‌بندی بدون تراکنش'
+                          }
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>حذف</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Group Archive, Leave Group & Permanent Delete Card */}
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
             <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
@@ -545,7 +1011,6 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {/* 1. Archive / Unarchive Group */}
               <button
                 type="button"
                 onClick={() => onToggleArchiveGroup(group)}
@@ -564,7 +1029,6 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                 )}
               </button>
 
-              {/* 2. Leave Group (For non-creator members) */}
               <button
                 type="button"
                 disabled={group.creatorUserId === currentUser.userId}
@@ -580,7 +1044,6 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                 <span>خروج از گروه</span>
               </button>
 
-              {/* 3. Permanent Delete Group (Creator only) */}
               <button
                 type="button"
                 disabled={!isGroupCreator}
@@ -629,7 +1092,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
           </div>
         </div>
 
-        {/* Column 2: Notifications Settings, Permissions & Export (5 cols) */}
+        {/* Column 2: Notifications Settings, Permissions & Excel/Backup Export (5 cols) */}
         <div className="lg:col-span-5 space-y-6">
           {/* Group Notification & Browser Alert Controls */}
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
@@ -773,11 +1236,21 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
             </div>
           </div>
 
-          {/* Share, CSV Export & JSON Sync Card */}
+          {/* FEATURE 3: Real Excel Export (.xlsx), Share Summary & JSON Backup Card */}
           <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-5 sm:p-6 space-y-4">
             <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
-              اشتراک‌گذاری، خروجی اکسل (CSV) و پشتیبان‌گیری
+              خروجی اکسل (Excel)، اشتراک‌گذاری و پشتیبان‌گیری
             </h3>
+
+            {/* Primary Real Excel (.xlsx) Export Button */}
+            <button
+              type="button"
+              onClick={onExportExcel}
+              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-xs"
+            >
+              <FileSpreadsheet className="w-4 h-4 shrink-0" />
+              <span>خروجی اکسل (Excel) — ۳ شیت فارسی (تراکنش‌ها، تراز، خلاصه ماهانه)</span>
+            </button>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <button
@@ -808,7 +1281,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                 className="min-h-[42px] px-3.5 py-2 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
               >
                 <Download className="w-4 h-4" />
-                <span>دانلود خروجی اکسل (CSV)</span>
+                <span>دانلود فایل CSV</span>
               </button>
             </div>
 

@@ -37,8 +37,9 @@ export function jsonResponse(data: unknown, status = 200): Response {
 let schemaInitialized = false;
 
 /**
- * Automatically ensures all Cloudflare D1 tables exist before executing queries,
- * preventing table-not-found or schema mismatch errors on freshly bound D1 databases.
+ * Strictly additive Cloudflare D1 schema initialization and migration:
+ * Ensures all tables and new columns (such as `categories` and `participants.joined_at`)
+ * exist without dropping or resetting any existing user or group data.
  */
 export async function ensureD1Schema(db: D1Database): Promise<void> {
   if (schemaInitialized) return;
@@ -82,6 +83,19 @@ export async function ensureD1Schema(db: D1Database): Promise<void> {
         is_archived INTEGER NOT NULL DEFAULT 0,
         default_percentage REAL NOT NULL DEFAULT 0,
         default_shares REAL NOT NULL DEFAULT 1,
+        joined_at TEXT,
+        PRIMARY KEY (id, group_id)
+      )
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS categories (
+        id TEXT NOT NULL,
+        group_id TEXT NOT NULL,
+        name_fa TEXT NOT NULL,
+        color_hex TEXT NOT NULL DEFAULT '#0d9488',
+        icon_name TEXT NOT NULL DEFAULT 'receipt',
+        is_default INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL,
         PRIMARY KEY (id, group_id)
       )
     `),
@@ -171,5 +185,13 @@ export async function ensureD1Schema(db: D1Database): Promise<void> {
       )
     `),
   ]);
+
+  // Safe additive column migration for existing `participants` tables that predate v1.1.0
+  try {
+    await db.prepare(`ALTER TABLE participants ADD COLUMN joined_at TEXT`).run();
+  } catch {
+    // Column already exists; safe to ignore
+  }
+
   schemaInitialized = true;
 }

@@ -26,16 +26,19 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
         return jsonResponse({ group: null }, 404);
       }
 
-      const membersRes = await env.DB.prepare(
-        `SELECT * FROM participants WHERE group_id = ?`
-      )
-        .bind(groupRow.id)
-        .all();
+      const [membersRes, catsRes] = await Promise.all([
+        env.DB.prepare(`SELECT * FROM participants WHERE group_id = ?`)
+          .bind(groupRow.id)
+          .all(),
+        env.DB.prepare(`SELECT * FROM categories WHERE group_id = ? ORDER BY created_at ASC`)
+          .bind(groupRow.id)
+          .all(),
+      ]);
 
       return jsonResponse({
         group: {
           id: groupRow.id,
-          inviteCode: groupRow.invite_code,
+          inviteCode: String(groupRow.invite_code || ''),
           name: groupRow.name,
           description: groupRow.description || undefined,
           type: groupRow.type,
@@ -47,6 +50,15 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
           archivedAt: groupRow.archived_at || undefined,
           createdAt: groupRow.created_at,
           activeMemberId: String(membersRes.results[0]?.id || ''),
+          customCategories: catsRes.results.map((c) => ({
+            id: String(c.id),
+            groupId: String(c.group_id),
+            nameFa: String(c.name_fa),
+            colorHex: String(c.color_hex || '#0d9488'),
+            iconName: String(c.icon_name || 'receipt'),
+            isDefault: Boolean(c.is_default),
+            createdAt: String(c.created_at),
+          })),
           members: membersRes.results.map((m) => ({
             id: m.id,
             name: m.name,
@@ -57,6 +69,7 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
             isArchived: Boolean(m.is_archived),
             defaultPercentage: Number(m.default_percentage || 0),
             defaultShares: Number(m.default_shares || 1),
+            joinedAt: m.joined_at ? String(m.joined_at) : undefined,
           })),
         },
       });
@@ -85,19 +98,23 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
     for (const gRow of groupsRes.results) {
       const groupId = String(gRow.id);
 
-      const [membersRes, expensesRes, splitsRes, recRes, logsRes] = await Promise.all([
-        env.DB.prepare(`SELECT * FROM participants WHERE group_id = ?`).bind(groupId).all(),
-        env.DB.prepare(`SELECT * FROM expenses WHERE group_id = ? ORDER BY created_at DESC`)
-          .bind(groupId)
-          .all(),
-        env.DB.prepare(`SELECT * FROM expense_splits WHERE group_id = ?`).bind(groupId).all(),
-        env.DB.prepare(`SELECT * FROM recurring_expenses WHERE group_id = ?`).bind(groupId).all(),
-        env.DB.prepare(
-          `SELECT * FROM activity_logs WHERE group_id = ? ORDER BY timestamp DESC LIMIT 100`
-        )
-          .bind(groupId)
-          .all(),
-      ]);
+      const [membersRes, catsRes, expensesRes, splitsRes, recRes, logsRes] =
+        await Promise.all([
+          env.DB.prepare(`SELECT * FROM participants WHERE group_id = ?`).bind(groupId).all(),
+          env.DB.prepare(`SELECT * FROM categories WHERE group_id = ? ORDER BY created_at ASC`)
+            .bind(groupId)
+            .all(),
+          env.DB.prepare(`SELECT * FROM expenses WHERE group_id = ? ORDER BY created_at DESC`)
+            .bind(groupId)
+            .all(),
+          env.DB.prepare(`SELECT * FROM expense_splits WHERE group_id = ?`).bind(groupId).all(),
+          env.DB.prepare(`SELECT * FROM recurring_expenses WHERE group_id = ?`).bind(groupId).all(),
+          env.DB.prepare(
+            `SELECT * FROM activity_logs WHERE group_id = ? ORDER BY timestamp DESC LIMIT 100`
+          )
+            .bind(groupId)
+            .all(),
+        ]);
 
       const members = membersRes.results.map((m) => ({
         id: String(m.id),
@@ -109,6 +126,7 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
         isArchived: Boolean(m.is_archived),
         defaultPercentage: Number(m.default_percentage || 0),
         defaultShares: Number(m.default_shares || 1),
+        joinedAt: m.joined_at ? String(m.joined_at) : undefined,
       }));
 
       // If user left the group (not linked and not creator), skip
@@ -118,10 +136,14 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
       }
 
       const mySlot = members.find((m) => m.linkedUserId === userId) || members[0];
+      const ensuredInviteCode =
+        gRow.invite_code && String(gRow.invite_code).trim()
+          ? String(gRow.invite_code).trim()
+          : `${String(gRow.type) === 'household' ? 'HOME' : 'TRIP'}-${groupId.slice(-4).toUpperCase()}`;
 
       groups.push({
         id: groupId,
-        inviteCode: String(gRow.invite_code),
+        inviteCode: ensuredInviteCode,
         name: String(gRow.name),
         description: gRow.description ? String(gRow.description) : undefined,
         type: String(gRow.type),
@@ -133,6 +155,18 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
         archivedAt: gRow.archived_at ? String(gRow.archived_at) : undefined,
         createdAt: String(gRow.created_at),
         activeMemberId: mySlot ? mySlot.id : '',
+        customCategories:
+          catsRes.results.length > 0
+            ? catsRes.results.map((c) => ({
+                id: String(c.id),
+                groupId: String(c.group_id),
+                nameFa: String(c.name_fa),
+                colorHex: String(c.color_hex || '#0d9488'),
+                iconName: String(c.icon_name || 'receipt'),
+                isDefault: Boolean(c.is_default),
+                createdAt: String(c.created_at),
+              }))
+            : undefined,
         members,
       });
 
@@ -266,6 +300,14 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         creatorUserId: string;
         isArchived?: boolean;
         createdAt: string;
+        customCategories?: Array<{
+          id: string;
+          nameFa: string;
+          colorHex: string;
+          iconName: string;
+          isDefault?: boolean;
+          createdAt?: string;
+        }>;
         members: Array<{
           id: string;
           name: string;
@@ -276,6 +318,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
           isArchived?: boolean;
           defaultPercentage?: number;
           defaultShares?: number;
+          joinedAt?: string;
         }>;
       };
       log?: {
@@ -307,10 +350,11 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
       body.creator?.avatarColor || creatorMember?.avatarColor || '#0d9488';
     const creatorCreatedAt =
       body.creator?.createdAt || g.createdAt || new Date().toISOString();
+    const groupCreatedAt = g.createdAt || new Date().toISOString();
 
     const statements = [];
 
-    // 1. Upsert creator's user record into `users` table FIRST to guarantee foreign key & user integrity
+    // 1. Upsert creator's user record into `users` table FIRST
     if (creatorUserId) {
       statements.push(
         env.DB.prepare(
@@ -356,19 +400,19 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         g.defaultSplitMethod || 'equal',
         creatorUserId,
         g.isArchived ? 1 : 0,
-        g.createdAt || new Date().toISOString()
+        groupCreatedAt
       )
     );
 
-    // 3. Insert all initial participants (creator as linked/admin + any typed participant names as offline/unclaimed)
+    // 3. Insert all initial participants (recording `joined_at` for linked creator)
     for (let i = 0; i < g.members.length; i++) {
       const m = g.members[i];
       const isCreatorSlot =
         m.linkedUserId === creatorUserId || (i === 0 && !m.linkedUserId);
       statements.push(
         env.DB.prepare(
-          `INSERT OR REPLACE INTO participants (id, group_id, name, linked_user_id, linked_user_tag, avatar_color, is_admin, is_archived, default_percentage, default_shares)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT OR REPLACE INTO participants (id, group_id, name, linked_user_id, linked_user_tag, avatar_color, is_admin, is_archived, default_percentage, default_shares, joined_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).bind(
           m.id,
           g.id,
@@ -379,12 +423,37 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
           isCreatorSlot || m.isAdmin ? 1 : 0,
           m.isArchived ? 1 : 0,
           m.defaultPercentage ?? 0,
-          m.defaultShares ?? 1
+          m.defaultShares ?? 1,
+          isCreatorSlot ? m.joinedAt || groupCreatedAt : m.joinedAt || null
         )
       );
     }
 
-    // 4. Insert initial activity log
+    // 4. Insert initial group categories
+    if (Array.isArray(g.customCategories)) {
+      for (const cat of g.customCategories) {
+        statements.push(
+          env.DB.prepare(
+            `INSERT INTO categories (id, group_id, name_fa, color_hex, icon_name, is_default, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id, group_id) DO UPDATE SET
+               name_fa = excluded.name_fa,
+               color_hex = excluded.color_hex,
+               icon_name = excluded.icon_name`
+          ).bind(
+            cat.id,
+            g.id,
+            cat.nameFa,
+            cat.colorHex || '#0d9488',
+            cat.iconName || 'receipt',
+            cat.isDefault ? 1 : 0,
+            cat.createdAt || groupCreatedAt
+          )
+        );
+      }
+    }
+
+    // 5. Insert initial activity log
     if (body.log) {
       const l = body.log;
       statements.push(
@@ -407,7 +476,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
     }
 
     await env.DB.batch(statements);
-    return jsonResponse({ ok: true, groupId: g.id });
+    return jsonResponse({ ok: true, groupId: g.id, inviteCode: g.inviteCode });
   } catch (err) {
     return jsonResponse(
       {
@@ -441,6 +510,14 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
         permissionMode: string;
         isArchived?: boolean;
         archivedAt?: string;
+        customCategories?: Array<{
+          id: string;
+          nameFa: string;
+          colorHex: string;
+          iconName: string;
+          isDefault?: boolean;
+          createdAt?: string;
+        }>;
         members: Array<{
           id: string;
           name: string;
@@ -451,6 +528,7 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
           isArchived?: boolean;
           defaultPercentage?: number;
           defaultShares?: number;
+          joinedAt?: string;
         }>;
       };
       log?: {
@@ -501,8 +579,8 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
     for (const m of g.members) {
       statements.push(
         env.DB.prepare(
-          `INSERT INTO participants (id, group_id, name, linked_user_id, linked_user_tag, avatar_color, is_admin, is_archived, default_percentage, default_shares)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          `INSERT INTO participants (id, group_id, name, linked_user_id, linked_user_tag, avatar_color, is_admin, is_archived, default_percentage, default_shares, joined_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).bind(
           m.id,
           g.id,
@@ -513,9 +591,33 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
           m.isAdmin ? 1 : 0,
           m.isArchived ? 1 : 0,
           m.defaultPercentage ?? 0,
-          m.defaultShares ?? 1
+          m.defaultShares ?? 1,
+          m.joinedAt || null
         )
       );
+    }
+
+    if (Array.isArray(g.customCategories)) {
+      for (const cat of g.customCategories) {
+        statements.push(
+          env.DB.prepare(
+            `INSERT INTO categories (id, group_id, name_fa, color_hex, icon_name, is_default, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id, group_id) DO UPDATE SET
+               name_fa = excluded.name_fa,
+               color_hex = excluded.color_hex,
+               icon_name = excluded.icon_name`
+          ).bind(
+            cat.id,
+            g.id,
+            cat.nameFa,
+            cat.colorHex || '#0d9488',
+            cat.iconName || 'receipt',
+            cat.isDefault ? 1 : 0,
+            cat.createdAt || new Date().toISOString()
+          )
+        );
+      }
     }
 
     if (body.log) {
@@ -563,7 +665,7 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
     }
 
     await env.DB.batch(statements);
-    return jsonResponse({ ok: true });
+    return jsonResponse({ ok: true, inviteCode: g.inviteCode });
   } catch (err) {
     return jsonResponse(
       {
@@ -617,6 +719,7 @@ export const onRequestDelete: PagesFunction = async ({ request, env }) => {
       env.DB.prepare(`DELETE FROM expense_splits WHERE group_id = ?`).bind(groupId),
       env.DB.prepare(`DELETE FROM expenses WHERE group_id = ?`).bind(groupId),
       env.DB.prepare(`DELETE FROM recurring_expenses WHERE group_id = ?`).bind(groupId),
+      env.DB.prepare(`DELETE FROM categories WHERE group_id = ?`).bind(groupId),
       env.DB.prepare(`DELETE FROM activity_logs WHERE group_id = ?`).bind(groupId),
       env.DB.prepare(`DELETE FROM notifications WHERE group_id = ?`).bind(groupId),
       env.DB.prepare(`DELETE FROM participants WHERE group_id = ?`).bind(groupId),

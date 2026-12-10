@@ -174,6 +174,7 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
 
     const eqDefault = Math.round(100 / Math.max(1, nonEmptyMembers.length));
     const nowTs = Date.now();
+    const nowIso = new Date().toISOString();
     const cleanMembers: Member[] = nonEmptyMembers.map((m, i) => ({
       id: `m-${nowTs}-${i}`,
       name:
@@ -189,11 +190,13 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
           ? 100
           : Number(m.defaultPercentage) || eqDefault,
       defaultShares: 1,
+      joinedAt: i === 0 ? nowIso : undefined,
     }));
 
     const prefix = groupType === 'trip' ? 'TRIP' : 'HOME';
+    const groupId = `grp-${nowTs}`;
     const newGroup: Group = {
-      id: `grp-${nowTs}`,
+      id: groupId,
       inviteCode: generateInviteCode(prefix),
       name: trimmedGroupName,
       description: description.trim() || undefined,
@@ -203,7 +206,7 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
       defaultSplitMethod: groupType === 'household' ? 'percentage' : 'equal',
       creatorUserId: currentUser.userId,
       isArchived: false,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
       activeMemberId: cleanMembers[0].id,
       members: cleanMembers,
     };

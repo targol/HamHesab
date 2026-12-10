@@ -1,11 +1,12 @@
 -- ============================================================================
 -- HamHesab (هم‌حساب) — Cloudflare D1 Database Schema (SQLite)
+-- Strictly Additive Schema (Zero Data Loss on App Updates)
 -- Run with: npx wrangler d1 execute hamhesab-db --file=./schema.sql
 -- ============================================================================
 
 PRAGMA foreign_keys = ON;
 
--- 1. Users table (Immutable userId + 4-digit Discriminator Tag + Profile Sync Key)
+-- 1. Users table (Immutable userId + 4-digit Discriminator Tag + Profile Sync Key + Membership Date)
 CREATE TABLE IF NOT EXISTS users (
   user_id TEXT PRIMARY KEY,
   display_name TEXT NOT NULL,
@@ -16,7 +17,7 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TEXT NOT NULL
 );
 
--- 2. Groups table (Strict Group Isolation + Invite Code + Archive / Read-Only mode)
+-- 2. Groups table (Strict Group Isolation + Invite Code + Archive / Read-Only mode + Creation Date)
 CREATE TABLE IF NOT EXISTS groups (
   id TEXT PRIMARY KEY,
   invite_code TEXT NOT NULL UNIQUE,
@@ -34,7 +35,7 @@ CREATE TABLE IF NOT EXISTS groups (
 
 CREATE INDEX IF NOT EXISTS idx_groups_invite_code ON groups(invite_code);
 
--- 3. Participants table (Member slots inside each group: Unclaimed/Offline vs Linked/Joined)
+-- 3. Participants table (Member slots inside each group: Unclaimed/Offline vs Linked/Joined + joined_at)
 CREATE TABLE IF NOT EXISTS participants (
   id TEXT NOT NULL,
   group_id TEXT NOT NULL,
@@ -46,6 +47,7 @@ CREATE TABLE IF NOT EXISTS participants (
   is_archived INTEGER NOT NULL DEFAULT 0,
   default_percentage REAL NOT NULL DEFAULT 0,
   default_shares REAL NOT NULL DEFAULT 1,
+  joined_at TEXT,
   PRIMARY KEY (id, group_id),
   FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
 );
@@ -53,7 +55,22 @@ CREATE TABLE IF NOT EXISTS participants (
 CREATE INDEX IF NOT EXISTS idx_participants_group_id ON participants(group_id);
 CREATE INDEX IF NOT EXISTS idx_participants_linked_user_id ON participants(linked_user_id);
 
--- 4. Expenses / Transactions table (Expenses, Transfers, Shared Income, Soft Delete Trash)
+-- 4. Customizable Expense Categories table (Per-group custom and edited categories)
+CREATE TABLE IF NOT EXISTS categories (
+  id TEXT NOT NULL,
+  group_id TEXT NOT NULL,
+  name_fa TEXT NOT NULL,
+  color_hex TEXT NOT NULL DEFAULT '#0d9488',
+  icon_name TEXT NOT NULL DEFAULT 'receipt',
+  is_default INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (id, group_id),
+  FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_categories_group_id ON categories(group_id);
+
+-- 5. Expenses / Transactions table (Expenses, Transfers, Shared Income, Soft Delete Trash)
 CREATE TABLE IF NOT EXISTS expenses (
   id TEXT PRIMARY KEY,
   group_id TEXT NOT NULL,
@@ -82,7 +99,7 @@ CREATE TABLE IF NOT EXISTS expenses (
 
 CREATE INDEX IF NOT EXISTS idx_expenses_group_id ON expenses(group_id);
 
--- 5. Expense Splits table (Normalized participant shares per expense)
+-- 6. Expense Splits table (Normalized participant shares per expense)
 CREATE TABLE IF NOT EXISTS expense_splits (
   expense_id TEXT NOT NULL,
   group_id TEXT NOT NULL,
@@ -97,7 +114,7 @@ CREATE TABLE IF NOT EXISTS expense_splits (
 
 CREATE INDEX IF NOT EXISTS idx_expense_splits_group_id ON expense_splits(group_id);
 
--- 6. Recurring Monthly Expenses table
+-- 7. Recurring Monthly Expenses table
 CREATE TABLE IF NOT EXISTS recurring_expenses (
   id TEXT PRIMARY KEY,
   group_id TEXT NOT NULL,
@@ -114,7 +131,7 @@ CREATE TABLE IF NOT EXISTS recurring_expenses (
 
 CREATE INDEX IF NOT EXISTS idx_recurring_group_id ON recurring_expenses(group_id);
 
--- 7. Activity Logs table (Audit trail with actor #tag and old vs new amount diffs)
+-- 8. Activity Logs table (Audit trail with old vs new amount diffs)
 CREATE TABLE IF NOT EXISTS activity_logs (
   id TEXT PRIMARY KEY,
   group_id TEXT NOT NULL,
@@ -134,7 +151,7 @@ CREATE TABLE IF NOT EXISTS activity_logs (
 
 CREATE INDEX IF NOT EXISTS idx_activity_logs_group_id ON activity_logs(group_id);
 
--- 8. Event Notifications table (Targeted per recipient_user_id)
+-- 9. Event Notifications table (Targeted per recipient_user_id)
 CREATE TABLE IF NOT EXISTS notifications (
   id TEXT PRIMARY KEY,
   recipient_user_id TEXT NOT NULL,

@@ -22,6 +22,7 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
       mode: 'claim_existing' | 'join_as_new';
       targetParticipantId?: string;
       newParticipantId?: string;
+      joinedAt?: string;
       log: {
         id: string;
         actorMemberId: string;
@@ -48,6 +49,8 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
       }>;
     };
 
+    const joinedAtIso = body.joinedAt || new Date().toISOString();
+
     const statements = [
       // Ensure the joining user exists in `users` table first
       env.DB.prepare(
@@ -62,7 +65,7 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
         body.user.displayName,
         body.user.tag,
         body.user.avatarColor || '#0d9488',
-        new Date().toISOString()
+        joinedAtIso
       ),
     ];
 
@@ -70,13 +73,14 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
       statements.push(
         env.DB.prepare(
           `UPDATE participants
-           SET name = ?, linked_user_id = ?, linked_user_tag = ?, avatar_color = ?
+           SET name = ?, linked_user_id = ?, linked_user_tag = ?, avatar_color = ?, joined_at = ?
            WHERE id = ? AND group_id = ?`
         ).bind(
           body.user.displayName,
           body.user.userId,
           body.user.tag,
           body.user.avatarColor,
+          joinedAtIso,
           body.targetParticipantId,
           groupId
         )
@@ -85,15 +89,16 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
       const newId = body.newParticipantId || `m-${Date.now()}`;
       statements.push(
         env.DB.prepare(
-          `INSERT OR REPLACE INTO participants (id, group_id, name, linked_user_id, linked_user_tag, avatar_color, is_admin, is_archived, default_percentage, default_shares)
-           VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 1)`
+          `INSERT OR REPLACE INTO participants (id, group_id, name, linked_user_id, linked_user_tag, avatar_color, is_admin, is_archived, default_percentage, default_shares, joined_at)
+           VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 1, ?)`
         ).bind(
           newId,
           groupId,
           body.user.displayName,
           body.user.userId,
           body.user.tag,
-          body.user.avatarColor
+          body.user.avatarColor,
+          joinedAtIso
         )
       );
     }
@@ -141,7 +146,7 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
     }
 
     await env.DB.batch(statements);
-    return jsonResponse({ ok: true });
+    return jsonResponse({ ok: true, joinedAt: joinedAtIso });
   } catch (err) {
     return jsonResponse(
       {

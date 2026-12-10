@@ -3,16 +3,18 @@ import {
   AlertCircle,
   ArrowLeftRight,
   Calculator,
+  Calendar,
   Check,
   Coins,
+  Plus,
   Receipt,
   TrendingUp,
-  Users,
   X,
 } from 'lucide-react';
 import {
   CategoryId,
   CurrencyCode,
+  CustomCategory,
   Group,
   PayerEntry,
   SplitMethod,
@@ -20,13 +22,17 @@ import {
   TransactionType,
 } from '../types';
 import {
-  CATEGORIES,
+  CATEGORY_COLOR_OPTIONS,
+  CATEGORY_ICON_OPTIONS,
   CURRENCIES,
   PERSIAN_MONTHS,
+  dateToPersianMonthKey,
   formatCurrency,
   formatMemberDisplayName,
   formatNumber,
+  formatPersianDate,
   getDefaultExchangeRate,
+  getGroupCategories,
 } from '../utils/formatters';
 import { computeSplitsForAmount } from '../utils/financeEngine';
 
@@ -40,6 +46,7 @@ interface TransactionModalProps {
     toMemberId: string;
     amountBase: number;
   } | null;
+  onQuickAddCategory?: (newCat: CustomCategory) => Promise<void> | void;
   onSave: (
     txData: Omit<Transaction, 'id' | 'createdAt' | 'createdByMemberId'>,
     existingId?: string
@@ -52,12 +59,14 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   group,
   editingTransaction,
   prefillTransfer,
+  onQuickAddCategory,
   onSave,
 }) => {
   const activeMembers = useMemo(
     () => group.members.filter((m) => !m.isArchived),
     [group.members]
   );
+  const groupCategories = useMemo(() => getGroupCategories(group), [group]);
 
   const [txType, setTxType] = useState<TransactionType>('expense');
   const [title, setTitle] = useState('');
@@ -65,14 +74,24 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [amountStr, setAmountStr] = useState('');
   const [currency, setCurrency] = useState<CurrencyCode>(group.baseCurrency);
   const [exchangeRateStr, setExchangeRateStr] = useState('1');
-  const [date, setDate] = useState('2026-12-09');
-  const [persianMonthKey, setPersianMonthKey] = useState('1405-09');
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [persianMonthKey, setPersianMonthKey] = useState(() =>
+    dateToPersianMonthKey(new Date().toISOString().slice(0, 10))
+  );
   const [note, setNote] = useState('');
+
+  // Quick Add Category Inline state
+  const [showQuickAddCat, setShowQuickAddCat] = useState(false);
+  const [newCatName, setNewCatName] = useState('');
+  const [newCatIcon, setNewCatIcon] = useState(CATEGORY_ICON_OPTIONS[0].icon);
+  const [newCatColor, setNewCatColor] = useState(CATEGORY_COLOR_OPTIONS[0].hex);
 
   // Payers state
   const [isMultiPayer, setIsMultiPayer] = useState(false);
   const [singlePayerId, setSinglePayerId] = useState(group.activeMemberId);
-  const [multiPayerAmounts, setMultiPayerAmounts] = useState<Record<string, string>>({});
+  const [multiPayerAmounts, setMultiPayerAmounts] = useState<
+    Record<string, string>
+  >({});
 
   // Transfer receiver state
   const [transferToMemberId, setTransferToMemberId] = useState('');
@@ -81,11 +100,20 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [splitMethod, setSplitMethod] = useState<SplitMethod>(
     group.type === 'household' ? group.defaultSplitMethod : 'equal'
   );
-  const [selectedSplitMemberIds, setSelectedSplitMemberIds] = useState<string[]>([]);
-  const [customSplitValues, setCustomSplitValues] = useState<Record<string, string>>({});
+  const [selectedSplitMemberIds, setSelectedSplitMemberIds] = useState<
+    string[]
+  >([]);
+  const [customSplitValues, setCustomSplitValues] = useState<
+    Record<string, string>
+  >({});
 
   useEffect(() => {
     if (!isOpen) return;
+    setShowQuickAddCat(false);
+    setNewCatName('');
+
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayMonthKey = dateToPersianMonthKey(todayIso);
 
     if (editingTransaction) {
       setTxType(editingTransaction.type);
@@ -94,8 +122,15 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setAmountStr(String(editingTransaction.amount));
       setCurrency(editingTransaction.currency);
       setExchangeRateStr(String(editingTransaction.exchangeRate || 1));
-      setDate(editingTransaction.date);
-      setPersianMonthKey(editingTransaction.persianMonthKey || '1405-09');
+      const txDate =
+        editingTransaction.date ||
+        (editingTransaction.createdAt
+          ? editingTransaction.createdAt.slice(0, 10)
+          : todayIso);
+      setDate(txDate);
+      setPersianMonthKey(
+        editingTransaction.persianMonthKey || dateToPersianMonthKey(txDate)
+      );
       setNote(editingTransaction.note || '');
 
       if (editingTransaction.payers.length > 1) {
@@ -117,12 +152,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       if (editingTransaction.type === 'transfer') {
         setTransferToMemberId(
           editingTransaction.splits[0]?.memberId ||
-            activeMembers.find((m) => m.id !== editingTransaction.payers[0]?.memberId)?.id ||
+            activeMembers.find(
+              (m) => m.id !== editingTransaction.payers[0]?.memberId
+            )?.id ||
             ''
         );
       } else {
         setSplitMethod(editingTransaction.splitMethod);
-        setSelectedSplitMemberIds(editingTransaction.splits.map((s) => s.memberId));
+        setSelectedSplitMemberIds(
+          editingTransaction.splits.map((s) => s.memberId)
+        );
         const valMap: Record<string, string> = {};
         editingTransaction.splits.forEach((s) => {
           if (editingTransaction.splitMethod === 'percentage') {
@@ -138,36 +177,39 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     } else if (prefillTransfer) {
       setTxType('transfer');
       const fromName =
-        group.members.find((m) => m.id === prefillTransfer.fromMemberId)?.name || '';
+        group.members.find((m) => m.id === prefillTransfer.fromMemberId)
+          ?.name || '';
       const toName =
-        group.members.find((m) => m.id === prefillTransfer.toMemberId)?.name || '';
+        group.members.find((m) => m.id === prefillTransfer.toMemberId)?.name ||
+        '';
       setTitle(`تسویه حساب ${fromName} با ${toName}`);
       setCategory('other');
       setAmountStr(String(prefillTransfer.amountBase));
       setCurrency(group.baseCurrency);
       setExchangeRateStr('1');
-      setDate('2026-12-09');
-      setPersianMonthKey('1405-09');
+      setDate(todayIso);
+      setPersianMonthKey(todayMonthKey);
       setNote('ثبت از بخش پیشنهاد هوشمند تسویه');
       setIsMultiPayer(false);
       setSinglePayerId(prefillTransfer.fromMemberId);
       setTransferToMemberId(prefillTransfer.toMemberId);
     } else {
-      // Fresh transaction defaults
+      // Fresh transaction defaults (automatic today's date)
       setTxType('expense');
       setTitle('');
       setCategory(group.type === 'household' ? 'shopping' : 'food');
       setAmountStr('');
       setCurrency(group.baseCurrency);
       setExchangeRateStr('1');
-      setDate('2026-12-09');
-      setPersianMonthKey('1405-09');
+      setDate(todayIso);
+      setPersianMonthKey(todayMonthKey);
       setNote('');
       setIsMultiPayer(false);
       setSinglePayerId(group.activeMemberId || activeMembers[0]?.id || '');
 
       const otherMember =
-        activeMembers.find((m) => m.id !== group.activeMemberId) || activeMembers[0];
+        activeMembers.find((m) => m.id !== group.activeMemberId) ||
+        activeMembers[0];
       setTransferToMemberId(otherMember?.id || '');
 
       const defaultMethod: SplitMethod =
@@ -179,7 +221,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       activeMembers.forEach((m) => {
         if (defaultMethod === 'percentage') {
           initialCustom[m.id] = String(
-            m.defaultPercentage ?? Math.round(100 / Math.max(1, activeMembers.length))
+            m.defaultPercentage ??
+              Math.round(100 / Math.max(1, activeMembers.length))
           );
         } else if (defaultMethod === 'shares') {
           initialCustom[m.id] = String(m.defaultShares ?? 1);
@@ -190,6 +233,33 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setCustomSplitValues(initialCustom);
     }
   }, [isOpen, editingTransaction, prefillTransfer, group, activeMembers]);
+
+  const handleDateChange = (nextDate: string) => {
+    setDate(nextDate);
+    if (nextDate) {
+      setPersianMonthKey(dateToPersianMonthKey(nextDate));
+    }
+  };
+
+  const handleQuickAddCategorySubmit = async () => {
+    const trimmed = newCatName.trim();
+    if (!trimmed) return;
+    const newCat: CustomCategory = {
+      id: `cat-${Date.now()}`,
+      groupId: group.id,
+      nameFa: trimmed,
+      colorHex: newCatColor,
+      iconName: newCatIcon,
+      isDefault: false,
+      createdAt: new Date().toISOString(),
+    };
+    if (onQuickAddCategory) {
+      await onQuickAddCategory(newCat);
+    }
+    setCategory(newCat.id);
+    setNewCatName('');
+    setShowQuickAddCat(false);
+  };
 
   const handleCurrencyChange = (newCurr: CurrencyCode) => {
     setCurrency(newCurr);
@@ -230,7 +300,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     const updated: Record<string, string> = {};
     activeMembers.forEach((m) => {
       updated[m.id] = String(
-        m.defaultPercentage ?? Math.round(100 / Math.max(1, activeMembers.length))
+        m.defaultPercentage ??
+          Math.round(100 / Math.max(1, activeMembers.length))
       );
     });
     setCustomSplitValues(updated);
@@ -238,13 +309,17 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   const toggleSplitMember = (memberId: string) => {
     setSelectedSplitMemberIds((prev) =>
-      prev.includes(memberId) ? prev.filter((id) => id !== memberId) : [...prev, memberId]
+      prev.includes(memberId)
+        ? prev.filter((id) => id !== memberId)
+        : [...prev, memberId]
     );
   };
 
   const numericAmount = parseFloat(amountStr) || 0;
   const numericRate =
-    currency === group.baseCurrency ? 1 : Math.max(0.0001, parseFloat(exchangeRateStr) || 1);
+    currency === group.baseCurrency
+      ? 1
+      : Math.max(0.0001, parseFloat(exchangeRateStr) || 1);
   const baseAmount = Math.round(numericAmount * numericRate);
 
   const numericCustomValues = useMemo(() => {
@@ -261,7 +336,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         splits: transferToMemberId
           ? [{ memberId: transferToMemberId, amount: numericAmount }]
           : [],
-        isValid: Boolean(transferToMemberId && transferToMemberId !== singlePayerId),
+        isValid: Boolean(
+          transferToMemberId && transferToMemberId !== singlePayerId
+        ),
         errorMessage:
           transferToMemberId === singlePayerId
             ? 'پرداخت‌کننده و دریافت‌کننده نمی‌توانند یک نفر باشند.'
@@ -288,7 +365,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const payerValidation = useMemo(() => {
     if (!isMultiPayer || txType === 'transfer') {
       return {
-        payers: singlePayerId ? [{ memberId: singlePayerId, amount: numericAmount }] : [],
+        payers: singlePayerId
+          ? [{ memberId: singlePayerId, amount: numericAmount }]
+          : [],
         isValid: Boolean(singlePayerId),
         errorMessage: undefined,
       };
@@ -303,14 +382,15 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       }
     });
     const diff = Math.abs(sum - numericAmount);
-    const isValid = entries.length > 0 && diff <= (numericAmount >= 1000 ? 1 : 0.02);
+    const isValid =
+      entries.length > 0 && diff <= (numericAmount >= 1000 ? 1 : 0.02);
     return {
       payers: entries,
       isValid,
       errorMessage: !isValid
-        ? `مجموع پرداختی افراد (${formatNumber(sum)}) باید برابر با مبلغ کل (${formatNumber(
-            numericAmount
-          )}) باشد.`
+        ? `مجموع پرداختی افراد (${formatNumber(
+            sum
+          )}) باید برابر با مبلغ کل (${formatNumber(numericAmount)}) باشد.`
         : undefined,
     };
   }, [isMultiPayer, txType, singlePayerId, numericAmount, multiPayerAmounts]);
@@ -337,7 +417,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         currency,
         exchangeRate: numericRate,
         baseAmount,
-        date,
+        date: date || new Date().toISOString().slice(0, 10),
         persianMonthKey,
         payers: payerValidation.payers,
         splitMethod: txType === 'transfer' ? 'exact' : splitMethod,
@@ -373,7 +453,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-5 overflow-y-auto">
+        <form
+          onSubmit={handleSubmit}
+          className="p-5 space-y-5 overflow-y-auto"
+        >
           {/* 1. Transaction Type Segmented Control */}
           <div>
             <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
@@ -419,44 +502,106 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             </div>
           </div>
 
-          {/* 2. Title & Category */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className={txType === 'transfer' ? 'sm:col-span-3' : 'sm:col-span-2'}>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                عنوان {txType === 'expense' ? 'هزینه' : txType === 'transfer' ? 'انتقال وجه' : 'درآمد'}
-              </label>
-              <input
-                type="text"
-                required
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder={
-                  txType === 'expense'
-                    ? 'مثلاً: شام رستوران، اجاره ویلا، خرید سوپرمارکت...'
-                    : txType === 'transfer'
-                    ? 'مثلاً: کارت‌به‌کارت تسویه دنگ سفر'
-                    : 'مثلاً: برگشت ودیعه یا کش‌بک خرید'
+          {/* 2. Title & Category (with Quick Add Category option) */}
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div
+                className={
+                  txType === 'transfer' ? 'sm:col-span-3' : 'sm:col-span-2'
                 }
-                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-stone-50 dark:bg-slate-800/70 border border-stone-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
-              />
+              >
+                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                  عنوان{' '}
+                  {txType === 'expense'
+                    ? 'هزینه'
+                    : txType === 'transfer'
+                    ? 'انتقال وجه'
+                    : 'درآمد'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder={
+                    txType === 'expense'
+                      ? 'مثلاً: شام رستوران، اجاره ویلا، خرید سوپرمارکت...'
+                      : txType === 'transfer'
+                      ? 'مثلاً: کارت‌به‌کارت تسویه دنگ سفر'
+                      : 'مثلاً: برگشت ودیعه یا کش‌بک خرید'
+                  }
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-stone-50 dark:bg-slate-800/70 border border-stone-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                />
+              </div>
+
+              {txType !== 'transfer' && (
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                      دسته‌بندی
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowQuickAddCat((prev) => !prev)}
+                      className="text-[11px] font-semibold text-teal-600 dark:text-teal-400 hover:underline flex items-center gap-0.5"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>دسته جدید</span>
+                    </button>
+                  </div>
+                  <select
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value as CategoryId)}
+                    className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-stone-50 dark:bg-slate-800/70 border border-stone-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  >
+                    {groupCategories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.iconName} {cat.nameFa}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
             </div>
 
-            {txType !== 'transfer' && (
-              <div>
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                  دسته‌بندی
-                </label>
+            {showQuickAddCat && txType !== 'transfer' && (
+              <div className="p-3 rounded-xl bg-teal-50/50 dark:bg-slate-800/80 border border-teal-200 dark:border-slate-700 flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={newCatName}
+                  onChange={(e) => setNewCatName(e.target.value)}
+                  placeholder="نام دسته جدید (مثلاً: کافه، دارو...)"
+                  className="flex-1 min-w-[140px] min-h-[36px] px-3 py-1 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs"
+                />
                 <select
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value as CategoryId)}
-                  className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-stone-50 dark:bg-slate-800/70 border border-stone-200 dark:border-slate-700 text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                  value={newCatIcon}
+                  onChange={(e) => setNewCatIcon(e.target.value)}
+                  className="min-h-[36px] px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs"
                 >
-                  {Object.values(CATEGORIES).map((cat) => (
-                    <option key={cat.id} value={cat.id}>
-                      {cat.nameFa}
+                  {CATEGORY_ICON_OPTIONS.map((i) => (
+                    <option key={i.icon} value={i.icon}>
+                      {i.icon} {i.label}
                     </option>
                   ))}
                 </select>
+                <select
+                  value={newCatColor}
+                  onChange={(e) => setNewCatColor(e.target.value)}
+                  className="min-h-[36px] px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs"
+                >
+                  {CATEGORY_COLOR_OPTIONS.map((c) => (
+                    <option key={c.hex} value={c.hex}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={handleQuickAddCategorySubmit}
+                  className="min-h-[36px] px-3 py-1 rounded-lg bg-teal-600 text-white text-xs font-semibold"
+                >
+                  افزودن
+                </button>
               </div>
             )}
           </div>
@@ -491,7 +636,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 </label>
                 <select
                   value={currency}
-                  onChange={(e) => handleCurrencyChange(e.target.value as CurrencyCode)}
+                  onChange={(e) =>
+                    handleCurrencyChange(e.target.value as CurrencyCode)
+                  }
                   className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-sm font-medium text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
                 >
                   {Object.values(CURRENCIES).map((c) => (
@@ -533,11 +680,29 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             )}
           </div>
 
-          {/* 4. Date & Persian Month */}
-          <div className="grid grid-cols-2 gap-4">
+          {/* 4. FEATURE 4: Editable Transaction Date (تاریخ تراکنش) & Persian Month */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="flex items-center justify-between text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
+                <span className="flex items-center gap-1">
+                  <Calendar className="w-3.5 h-3.5 text-teal-600" />
+                  <span>تاریخ تراکنش (قابل ویرایش)</span>
+                </span>
+                <span className="text-teal-700 dark:text-teal-400 font-bold">
+                  {formatPersianDate(date)}
+                </span>
+              </label>
+              <input
+                type="date"
+                value={date}
+                onChange={(e) => handleDateChange(e.target.value)}
+                className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-stone-50 dark:bg-slate-800/70 border border-stone-200 dark:border-slate-700 text-sm tabular-nums text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
             <div>
               <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                دوره / ماه گزارش
+                ماه شمسی گزارش
               </label>
               <select
                 value={persianMonthKey}
@@ -550,17 +715,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   </option>
                 ))}
               </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                تاریخ میلادی مرجع
-              </label>
-              <input
-                type="date"
-                value={date}
-                onChange={(e) => setDate(e.target.value)}
-                className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-stone-50 dark:bg-slate-800/70 border border-stone-200 dark:border-slate-700 text-sm tabular-nums text-slate-900 dark:text-slate-100"
-              />
             </div>
           </div>
 
@@ -614,7 +768,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     onClick={() => setIsMultiPayer((prev) => !prev)}
                     className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
                   >
-                    {isMultiPayer ? 'تغییر به پرداخت تکی' : 'چند نفر با هم پرداخت کردند؟'}
+                    {isMultiPayer
+                      ? 'تغییر به پرداخت تکی'
+                      : 'چند نفر با هم پرداخت کردند؟'}
                   </button>
                 )}
               </div>
@@ -627,14 +783,18 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 >
                   {activeMembers.map((m) => (
                     <option key={m.id} value={m.id}>
-                      {formatMemberDisplayName(m, group.members)} {m.id === group.activeMemberId ? '(من)' : ''}
+                      {formatMemberDisplayName(m, group.members)}{' '}
+                      {m.id === group.activeMemberId ? '(من)' : ''}
                     </option>
                   ))}
                 </select>
               ) : (
                 <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700 space-y-2.5">
                   {activeMembers.map((m) => (
-                    <div key={m.id} className="flex items-center justify-between gap-3">
+                    <div
+                      key={m.id}
+                      className="flex items-center justify-between gap-3"
+                    >
                       <span className="text-sm font-medium text-slate-700 dark:text-slate-200">
                         {formatMemberDisplayName(m, group.members)}
                       </span>
@@ -681,7 +841,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                     className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
                   >
                     اعمال نسبت پیش‌فرض خانه (
-                    {activeMembers.map((m) => `${m.name} ${m.defaultPercentage ?? 50}٪`).join(' / ')}
+                    {activeMembers
+                      .map((m) => `${m.name} ${m.defaultPercentage ?? 50}٪`)
+                      .join(' / ')}
                     )
                   </button>
                 )}
@@ -719,7 +881,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   const computedEntry = splitCalculation.splits.find(
                     (s) => s.memberId === member.id
                   );
-                  const calculatedShare = computedEntry ? computedEntry.amount : 0;
+                  const calculatedShare = computedEntry
+                    ? computedEntry.amount
+                    : 0;
 
                   return (
                     <div
