@@ -3,24 +3,20 @@ import {
   Archive,
   ArchiveRestore,
   ArrowLeftRight,
+  ArrowRight,
   Bell,
-  Compass,
+  ChevronLeft,
   Edit3,
-  History,
-  Home,
   KeyRound,
   Lock,
-  Moon,
   PieChart,
   Plus,
   Receipt,
   Scale,
   Search,
   Settings,
-  Sun,
   Trash2,
   TrendingUp,
-  User,
   Users,
 } from 'lucide-react';
 import {
@@ -32,7 +28,6 @@ import {
   CustomCategory,
   Group,
   Member,
-  RecurringExpenseTemplate,
   SuggestedSettlement,
   Transaction,
   TransactionType,
@@ -41,21 +36,17 @@ import {
 import { storageService } from './services/storageService';
 import { notificationService } from './services/notificationService';
 import {
-  PERSIAN_MONTHS,
   dateToPersianMonthKey,
   formatCurrency,
   formatMemberDisplayName,
   formatPersianDate,
-  formatPersianDateTime,
   getCategoryMeta,
-  getDefaultExchangeRate,
   getGroupCategories,
 } from './utils/formatters';
 import {
   buildPersianShareSummaryText,
   calculateGroupBalances,
   canMemberModifyTransaction,
-  computeSplitsForAmount,
   getTransactionMonthKey,
   isCategoryUsedInGroup,
   simplifyGroupDebts,
@@ -65,59 +56,45 @@ import { TransactionModal } from './components/TransactionModal';
 import { NewGroupModal } from './components/NewGroupModal';
 import { BalancesView } from './components/BalancesView';
 import { AnalyticsAndRecurringView } from './components/AnalyticsAndRecurringView';
-import { HistoryAndTrashView } from './components/HistoryAndTrashView';
 import { MembersAndSettingsView } from './components/MembersAndSettingsView';
 import { ProfileAndOnboardingModal } from './components/ProfileAndOnboardingModal';
 import { JoinGroupByInviteModal } from './components/JoinGroupByInviteModal';
 import { NotificationCenterPopover } from './components/NotificationCenterPopover';
-import { PWAInstallButton } from './components/PWAInstallButton';
+import { usePWAInstall } from './hooks/usePWAInstall';
 
-type ActiveTab =
-  | 'transactions'
-  | 'balances'
-  | 'analytics'
-  | 'history'
-  | 'settings';
+type ActiveTab = 'transactions' | 'balances' | 'analytics' | 'settings';
 
-const GROUP_TABS: {
+const GROUP_BOTTOM_TABS: {
   id: ActiveTab;
   label: string;
-  shortLabel: string;
   icon: React.FC<{ className?: string }>;
 }[] = [
   {
     id: 'transactions',
     label: 'تراکنش‌ها',
-    shortLabel: 'تراکنش‌ها',
     icon: Receipt,
   },
   {
     id: 'balances',
-    label: 'تراز و تسویه',
-    shortLabel: 'تراز و تسویه',
+    label: 'تراز',
     icon: Scale,
   },
   {
     id: 'analytics',
-    label: 'گزارش و قبوض',
-    shortLabel: 'گزارش و قبوض',
+    label: 'گزارش‌ها',
     icon: PieChart,
   },
   {
-    id: 'history',
-    label: 'تاریخچه و زباله',
-    shortLabel: 'تاریخچه و زباله',
-    icon: History,
-  },
-  {
     id: 'settings',
-    label: 'اشتراک و تنظیمات',
-    shortLabel: 'اشتراک و تنظیمات',
+    label: 'تنظیمات',
     icon: Settings,
   },
 ];
 
 export default function App() {
+  // Initialize global beforeinstallprompt capture at root mount
+  usePWAInstall();
+
   const [db, setDb] = useState<AppDatabase | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('transactions');
   const [groupScopeTab, setGroupScopeTab] = useState<'active' | 'archived'>(
@@ -207,7 +184,11 @@ export default function App() {
     if (!currentUser) return;
     if (!storageService.isCloudflareD1Connected()) return;
     const updated = await storageService.loadDatabase();
-    setDb(updated);
+    setDb((prev) =>
+      prev
+        ? { ...updated, selectedGroupId: prev.selectedGroupId }
+        : updated
+    );
   }, [currentUser]);
 
   useEffect(() => {
@@ -258,12 +239,11 @@ export default function App() {
   const scopedGroups =
     groupScopeTab === 'archived' ? archivedUserGroups : activeUserGroups;
 
+  // A group is active ONLY when explicitly selected via db.selectedGroupId
   const currentGroup: Group | undefined = useMemo(() => {
-    if (scopedGroups.length === 0) return undefined;
-    return (
-      scopedGroups.find((g) => g.id === db?.selectedGroupId) || scopedGroups[0]
-    );
-  }, [scopedGroups, db?.selectedGroupId]);
+    if (!db?.selectedGroupId) return undefined;
+    return allUserGroups.find((g) => g.id === db.selectedGroupId);
+  }, [allUserGroups, db?.selectedGroupId]);
 
   const activeMember = useMemo(() => {
     if (!currentGroup) return undefined;
@@ -407,7 +387,6 @@ export default function App() {
         )
       : [...db.users, updatedUser];
 
-    // Update displayName & avatarColor across all linked groups while preserving userId
     const nextGroups = db.groups.map((g) => ({
       ...g,
       members: g.members.map((m) =>
@@ -448,7 +427,7 @@ export default function App() {
     }
   };
 
-  // Create New Group (Frontend + Cloudflare D1 `/api/groups` with localStorage fallback)
+  // Create New Group
   const handleCreateNewGroup = async (newGroup: Group) => {
     if (!currentUser) return;
 
@@ -465,7 +444,6 @@ export default function App() {
       timestamp: new Date().toISOString(),
     };
 
-    // Immediately switch to active groups, set transactions tab, update groups list, and auto-select the newly created group
     setGroupScopeTab('active');
     setActiveTab('transactions');
     setIsNewGroupModalOpen(false);
@@ -485,18 +463,13 @@ export default function App() {
     );
 
     if (!cloudRes.ok && cloudRes.error) {
-      showToast(
-        `${cloudRes.error} (گروه در حافظه دستگاه ذخیره شد)`,
-        true
-      );
+      showToast(`${cloudRes.error} (گروه در حافظه دستگاه ذخیره شد)`, true);
     } else {
-      showToast(
-        `گروه «${newGroup.name}» ساخته شد! کد دعوت: ${newGroup.inviteCode}`
-      );
+      showToast(`گروه «${newGroup.name}» ساخته شد.`);
     }
   };
 
-  // Claim an existing Unclaimed/Offline slot OR join as a new participant via Invite Code
+  // Join Group via Invite Code
   const handleClaimOrJoinGroup = async (
     targetGroup: Group,
     mode: 'claim_existing' | 'join_as_new',
@@ -561,9 +534,7 @@ export default function App() {
       updatedGroup.id,
       'member_join',
       currentUser.displayName,
-      mode === 'claim_existing'
-        ? 'با کد دعوت وارد گروه شد و جایگاه خود را به حساب کاربری متصل کرد.'
-        : 'با کد دعوت به عنوان عضو جدید به گروه پیوست.'
+      'با کد دعوت به گروه پیوست.'
     );
 
     const newNotifs = await notificationService.createNotificationsForGroupEvent(
@@ -573,7 +544,7 @@ export default function App() {
         actor: currentUser,
         eventType: 'member_joined',
         title: `پیوستن عضو جدید به «${updatedGroup.name}»`,
-        message: `${currentUser.displayName} با کد دعوت به گروه متصل شد.`,
+        message: `${currentUser.displayName} با کد دعوت به گروه پیوست.`,
       }
     );
 
@@ -606,13 +577,11 @@ export default function App() {
     if (!cloudRes.ok && cloudRes.error) {
       showToast(cloudRes.error, true);
     } else {
-      showToast(
-        `هویت شما («${currentUser.displayName}») به گروه «${updatedGroup.name}» متصل شد!`
-      );
+      showToast(`به گروه «${updatedGroup.name}» پیوستید!`);
     }
   };
 
-  // Archive / Unarchive Group (Read-Only mode)
+  // Archive / Unarchive Group
   const handleToggleArchiveGroup = async (group: Group) => {
     if (!currentUser) return;
     const nextArchived = !group.isArchived;
@@ -638,7 +607,7 @@ export default function App() {
           actor: currentUser,
           eventType: 'group_archived',
           title: `آرشیو شدن گروه «${group.name}»`,
-          message: `${currentUser.displayName} گروه «${group.name}» را به حالت آرشیو (فقط‌خواندنی) منتقل کرد.`,
+          message: `${currentUser.displayName} گروه «${group.name}» را به حالت آرشیو منتقل کرد.`,
         })
       : [];
 
@@ -660,13 +629,13 @@ export default function App() {
     } else {
       showToast(
         nextArchived
-          ? `گروه «${group.name}» به بخش آرشیوشده‌ها (فقط‌خواندنی) منتقل شد.`
-          : `گروه «${group.name}» مجدداً فعال شد.`
+          ? `گروه «${group.name}» آرشیو شد.`
+          : `گروه «${group.name}» فعال شد.`
       );
     }
   };
 
-  // Leave Group (Unlink non-creator userId while preserving historical expense integrity)
+  // Leave Group
   const handleLeaveGroup = async (group: Group) => {
     if (!currentUser) return;
     if (group.creatorUserId === currentUser.userId) {
@@ -691,17 +660,10 @@ export default function App() {
       'از گروه خارج شد (سوابق مالی حفظ گردید).'
     );
 
-    const remainingVisible = db.groups.filter(
-      (g) =>
-        g.id !== group.id &&
-        (g.creatorUserId === currentUser.userId ||
-          g.members.some((m) => m.linkedUserId === currentUser.userId))
-    );
-
     await persistDb({
       ...db,
       groups: db.groups.map((g) => (g.id === group.id ? updatedGroup : g)),
-      selectedGroupId: remainingVisible[0]?.id || '',
+      selectedGroupId: '',
       activityLogs: [log, ...db.activityLogs],
     });
 
@@ -709,15 +671,10 @@ export default function App() {
     showToast(`از گروه «${group.name}» خارج شدید.`);
   };
 
-  // Permanent Delete Group (Creator only + Cascades in D1)
+  // Permanent Delete Group
   const handlePermanentDeleteGroup = async (group: Group) => {
     if (!currentUser) return;
     const remainingGroups = db.groups.filter((g) => g.id !== group.id);
-    const remainingVisible = remainingGroups.filter(
-      (g) =>
-        g.creatorUserId === currentUser.userId ||
-        g.members.some((m) => m.linkedUserId === currentUser.userId)
-    );
 
     await persistDb({
       ...db,
@@ -730,7 +687,7 @@ export default function App() {
       notifications: (db.notifications || []).filter(
         (n) => n.groupId !== group.id
       ),
-      selectedGroupId: remainingVisible[0]?.id || '',
+      selectedGroupId: '',
     });
 
     const cloudRes = await storageService.deleteGroupInCloud(
@@ -740,13 +697,11 @@ export default function App() {
     if (!cloudRes.ok && cloudRes.error) {
       showToast(cloudRes.error, true);
     } else {
-      showToast(
-        `گروه «${group.name}» و تمامی داده‌های آن به طور دائمی حذف شد.`
-      );
+      showToast(`گروه «${group.name}» به طور دائمی حذف شد.`);
     }
   };
 
-  // Save (Create or Edit) Transaction + Trigger Event Notifications
+  // Save (Create or Edit) Transaction
   const handleSaveTransaction = async (
     txData: Omit<Transaction, 'id' | 'createdAt' | 'createdByMemberId'>,
     existingId?: string
@@ -943,7 +898,7 @@ export default function App() {
       log,
       notifications: newNotifs,
     });
-    showToast(`«${tx.title}» به سطل زباله منتقل شد (قابل بازیابی).`);
+    showToast(`«${tx.title}» به سطل زباله در تنظیمات منتقل شد.`);
   };
 
   // Restore from Trash
@@ -979,7 +934,7 @@ export default function App() {
       transaction: restoredTx,
       log,
     });
-    showToast(`«${target.title}» با موفقیت بازیابی شد.`);
+    showToast(`«${target.title}» بازیابی شد.`);
   };
 
   // Permanent Delete from Trash
@@ -1029,7 +984,7 @@ export default function App() {
       payers: [{ memberId: s.fromMemberId, amount: s.amountBase }],
       splitMethod: 'exact',
       splits: [{ memberId: s.toMemberId, amount: s.amountBase }],
-      note: 'ثبت مستقیم با یک کلیک از پیشنهاد هوشمند تسویه',
+      note: 'ثبت مستقیم از پیشنهاد هوشمند تسویه',
       createdByMemberId: activeMember?.id || currentGroup.activeMemberId,
       createdByUserId: currentUser.userId,
       createdAt: new Date().toISOString(),
@@ -1074,131 +1029,6 @@ export default function App() {
     showToast(`تسویه حساب ${s.fromMemberName} به ${s.toMemberName} ثبت شد!`);
   };
 
-  // Recurring Expenses Generator
-  const buildTransactionFromRecurring = (
-    template: RecurringExpenseTemplate,
-    targetMonthKey: string
-  ): Transaction => {
-    const grp = currentGroup!;
-    const activeMembers = grp.members.filter((m) => !m.isArchived);
-    const activeIds = activeMembers.map((m) => m.id);
-    const customValues: Record<string, number> = {};
-    activeMembers.forEach((m) => {
-      if (template.splitMethod === 'percentage') {
-        customValues[m.id] =
-          m.defaultPercentage ??
-          Math.round(100 / Math.max(1, activeMembers.length));
-      } else if (template.splitMethod === 'shares') {
-        customValues[m.id] = m.defaultShares ?? 1;
-      }
-    });
-
-    const splitRes = computeSplitsForAmount(
-      template.amount,
-      template.splitMethod,
-      activeIds,
-      customValues
-    );
-    const rate = getDefaultExchangeRate(
-      template.currency,
-      grp.baseCurrency
-    );
-    const monthLabel =
-      PERSIAN_MONTHS.find((m) => m.key === targetMonthKey)?.label ||
-      targetMonthKey;
-
-    return {
-      id: `tx-rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      groupId: grp.id,
-      type: 'expense',
-      title: `${template.title} (${monthLabel})`,
-      category: template.category,
-      amount: template.amount,
-      currency: template.currency,
-      exchangeRate: rate,
-      baseAmount: Math.round(template.amount * rate),
-      date: new Date().toISOString().slice(0, 10),
-      persianMonthKey: targetMonthKey,
-      payers: [{ memberId: template.payerMemberId, amount: template.amount }],
-      splitMethod: template.splitMethod,
-      splits: splitRes.splits,
-      note: 'تولید خودکار از بخش هزینه‌های تکراری ماهانه',
-      createdByMemberId: activeMember?.id || grp.activeMemberId,
-      createdByUserId: currentUser?.userId,
-      createdAt: new Date().toISOString(),
-      recurringTemplateId: template.id,
-    };
-  };
-
-  const handleGenerateRecurringExpense = async (
-    template: RecurringExpenseTemplate,
-    targetMonthKey: string
-  ) => {
-    if (!currentGroup || !currentUser || currentGroup.isArchived) return;
-    const tx = buildTransactionFromRecurring(template, targetMonthKey);
-    const updatedTpl: RecurringExpenseTemplate = {
-      ...template,
-      lastGeneratedMonthKey: targetMonthKey,
-    };
-    const updatedRecs = db.recurringTemplates.map((r) =>
-      r.id === template.id ? updatedTpl : r
-    );
-    const log = createLogItem(
-      currentGroup.id,
-      'generate_recurring',
-      tx.title,
-      `هزینه تکراری را به مبلغ ${formatCurrency(
-        tx.amount,
-        tx.currency
-      )} ثبت کرد.`,
-      { newAmountBase: tx.baseAmount }
-    );
-
-    const newNotifs =
-      await notificationService.createNotificationsForGroupEvent({
-        group: currentGroup,
-        allUsers: db.users,
-        actor: currentUser,
-        eventType: 'expense_added',
-        title: `ثبت هزینه ماهانه در «${currentGroup.name}»`,
-        message: `${currentUser.displayName} هزینه تکراری «${tx.title}» را ثبت کرد.`,
-        transactionId: tx.id,
-      });
-
-    await persistDb({
-      ...db,
-      transactions: [tx, ...db.transactions],
-      recurringTemplates: updatedRecs,
-      activityLogs: [log, ...db.activityLogs],
-      notifications: [...newNotifs, ...(db.notifications || [])],
-    });
-
-    await storageService.createExpenseInCloud(currentGroup.id, {
-      transaction: tx,
-      recurringTemplate: updatedTpl,
-      log,
-      notifications: newNotifs,
-    });
-    showToast(`«${tx.title}» در لیست تراکنش‌ها ثبت شد.`);
-  };
-
-  const handleGenerateAllRecurringForMonth = async (targetMonthKey: string) => {
-    if (!currentGroup || currentGroup.isArchived) return;
-    const pendingTemplates = groupRecurringTemplates.filter(
-      (tpl) => tpl.lastGeneratedMonthKey !== targetMonthKey
-    );
-    const listToGen =
-      pendingTemplates.length > 0
-        ? pendingTemplates
-        : groupRecurringTemplates;
-
-    if (listToGen.length === 0) return;
-
-    for (const tpl of listToGen) {
-      await handleGenerateRecurringExpense(tpl, targetMonthKey);
-    }
-  };
-
   // Toggle Per-Group Notification Mute
   const handleToggleMuteGroup = async (groupId: string) => {
     if (!currentUser) return;
@@ -1221,7 +1051,7 @@ export default function App() {
     await storageService.syncUserProfile(updatedUser);
     showToast(
       isMuted
-        ? 'اعلان‌های این گروه برای شما فعال شد.'
+        ? 'اعلان‌های این گروه فعال شد.'
         : 'اعلان‌های این گروه بی‌صدا شد.'
     );
   };
@@ -1235,7 +1065,7 @@ export default function App() {
     );
   };
 
-  // Save (Add or Edit) Group Category + Propagate Across All Views
+  // Save (Add or Edit) Group Category
   const handleSaveCategory = async (
     category: CustomCategory,
     isEdit: boolean,
@@ -1311,7 +1141,7 @@ export default function App() {
     return { ok: true };
   };
 
-  // Delete Unused Category (Enforcing Strict Deletion Guard)
+  // Delete Unused Category
   const handleDeleteCategory = async (
     categoryId: string
   ): Promise<{ ok: boolean; error?: string }> => {
@@ -1438,217 +1268,70 @@ export default function App() {
   const myNetBalance = myBalanceObj ? myBalanceObj.netBalanceBase : 0;
 
   return (
-    <div className="min-h-screen flex flex-col bg-stone-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-20 md:pb-10">
-      {/* Top Navigation Bar — Strict 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-30 flex items-center justify-between gap-4 sm:gap-8 px-4 sm:px-8 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-stone-200 dark:border-slate-800">
-        {/* Zone 1: Single text element brand wordmark */}
-        <a
-          href="#top"
-          onClick={(e) => {
-            e.preventDefault();
-            setActiveTab('transactions');
-          }}
-          className="text-lg sm:text-xl font-extrabold tracking-tight text-teal-700 dark:text-teal-400 whitespace-nowrap shrink-0"
-        >
-          هم‌حساب
-        </a>
+    <div className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-stone-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-24">
+      {/* Ultra-Minimal Top Header:
+          Top-Right (RTL start): Compact circular Profile Avatar Icon (+ Back arrow when inside a group)
+          Center: Current screen title ("هم‌حساب" on home, or active group's name inside a group)
+          Top-Left (RTL end): Notification Bell icon ONLY */}
+      <header className="sticky top-0 z-30 flex items-center justify-between px-4 sm:px-6 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-stone-200 dark:border-slate-800">
+        {/* Top-Right (RTL start): Circular Profile Avatar Icon + Optional Back Arrow */}
+        <div className="flex items-center gap-2 shrink-0">
+          {currentGroup && (
+            <button
+              type="button"
+              onClick={() => persistDb({ ...db, selectedGroupId: '' })}
+              className="w-9 h-9 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors"
+              title="بازگشت به فهرست گروه‌ها"
+              aria-label="بازگشت به فهرست گروه‌ها"
+            >
+              <ArrowRight className="w-5 h-5" />
+            </button>
+          )}
 
-        {/* Zone 2: 5 concise single-line text navigation links — ONLY rendered when an active group is selected */}
-        {currentGroup ? (
-          <nav
-            aria-label="تب‌های مدیریت گروه"
-            className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300"
+          <button
+            type="button"
+            onClick={() => setIsProfileModalOpen(true)}
+            className="w-9 h-9 rounded-full flex items-center justify-center text-white font-extrabold text-sm shadow-xs transition-transform active:scale-95"
+            style={{
+              backgroundColor: currentUser?.avatarColor || '#0d9488',
+            }}
+            title="پروفایل و تنظیمات برنامه"
+            aria-label="پروفایل و تنظیمات برنامه"
           >
-            {GROUP_TABS.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`py-1 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  activeTab === tab.id
-                    ? 'text-teal-700 dark:text-teal-400 font-bold underline underline-offset-8 decoration-2'
-                    : 'hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
-          </nav>
-        ) : (
-          <div className="hidden md:block text-xs text-slate-400 dark:text-slate-500">
-            مدیریت دنگ سفر، دورهمی و هزینه‌های مشترک خانه
-          </div>
-        )}
+            {(currentUser?.displayName?.trim() || 'ک')[0]}
+          </button>
+        </div>
 
-        {/* Zone 3: 1 Primary Action Button */}
+        {/* Center: Screen Title ONLY */}
+        <div className="flex-1 text-center px-2 min-w-0">
+          <h1 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 truncate">
+            {currentGroup ? currentGroup.name : 'هم‌حساب'}
+          </h1>
+        </div>
+
+        {/* Top-Left (RTL end): Notification Bell Icon ONLY */}
         <div className="flex items-center shrink-0">
           <button
             type="button"
-            disabled={Boolean(currentGroup?.isArchived)}
-            onClick={() => {
-              if (!currentGroup) {
-                setIsNewGroupModalOpen(true);
-                return;
-              }
-              setEditingTx(null);
-              setPrefillTransfer(null);
-              setIsTxModalOpen(true);
-            }}
-            className="min-h-[40px] px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-teal-600 hover:bg-teal-700 disabled:opacity-40 rounded-xl transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 shadow-xs"
+            onClick={() => setIsNotifPopoverOpen(true)}
+            className="relative w-9 h-9 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors"
+            title="اعلان‌ها"
+            aria-label="اعلان‌ها"
           >
-            <Plus className="w-4 h-4" />
-            <span>{currentGroup ? 'ثبت تراکنش' : 'ساخت گروه جدید'}</span>
+            <Bell className="w-5 h-5" />
+            {unreadNotificationCount > 0 && (
+              <span className="absolute -top-0.5 -left-0.5 min-w-[18px] h-[18px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums">
+                {unreadNotificationCount}
+              </span>
+            )}
           </button>
         </div>
       </header>
 
-      {/* Workspace Context Toolbar (Below Header: Group Switcher, Active/Archived Filter, Invite Join, PWA Install, Profile, Notification Center, Theme) */}
-      <div className="bg-white dark:bg-slate-900 border-b border-stone-200/80 dark:border-slate-800/80">
-        <div className="max-w-7xl mx-auto px-4 sm:px-8 py-3 flex flex-wrap items-center justify-between gap-3">
-          {/* Group Switcher + Active/Archived Filter + New Group + Join via Invite */}
-          <div className="flex flex-wrap items-center gap-2">
-            {allUserGroups.length > 0 && (
-              <div className="flex items-center gap-1 p-1 bg-stone-100 dark:bg-slate-800 rounded-xl">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGroupScopeTab('active');
-                    if (activeUserGroups[0]) {
-                      persistDb({
-                        ...db,
-                        selectedGroupId: activeUserGroups[0].id,
-                      });
-                    }
-                  }}
-                  className={`min-h-[32px] px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                    groupScopeTab === 'active'
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  فعال ({activeUserGroups.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setGroupScopeTab('archived');
-                    if (archivedUserGroups[0]) {
-                      persistDb({
-                        ...db,
-                        selectedGroupId: archivedUserGroups[0].id,
-                      });
-                    }
-                  }}
-                  className={`min-h-[32px] px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                    groupScopeTab === 'archived'
-                      ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  آرشیوشده‌ها ({archivedUserGroups.length})
-                </button>
-              </div>
-            )}
-
-            {scopedGroups.length > 0 && currentGroup && (
-              <div className="flex items-center gap-2">
-                {currentGroup.type === 'trip' ? (
-                  <Compass className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-                ) : (
-                  <Home className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-                )}
-                <select
-                  value={currentGroup.id}
-                  onChange={(e) => {
-                    persistDb({ ...db, selectedGroupId: e.target.value });
-                  }}
-                  aria-label="انتخاب گروه"
-                  className="min-h-[40px] px-3 py-1.5 rounded-xl bg-stone-100 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
-                >
-                  {scopedGroups.map((g) => (
-                    <option key={g.id} value={g.id}>
-                      {g.name} ({g.type === 'trip' ? 'سفر' : 'خانه'})
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setIsNewGroupModalOpen(true)}
-              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>گروه جدید</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setIsJoinInviteModalOpen(true)}
-              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
-            >
-              <KeyRound className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-              <span>پیوستن با کد دعوت</span>
-            </button>
-          </div>
-
-          {/* Right side: PWA Install, Clean User Identity Profile Button (NO #tag), Notification Bell & Theme */}
-          <div className="flex flex-wrap items-center gap-2">
-            <PWAInstallButton />
-
-            {currentUser && (
-              <button
-                type="button"
-                onClick={() => setIsProfileModalOpen(true)}
-                className="min-h-[40px] px-3 py-1.5 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 flex items-center gap-2 text-xs font-semibold transition-colors whitespace-nowrap"
-                title="پروفایل من و کد بازیابی هویت"
-              >
-                <span
-                  className="w-2.5 h-2.5 rounded-xs shrink-0"
-                  style={{ backgroundColor: currentUser.avatarColor }}
-                />
-                <span>{currentUser.displayName}</span>
-                <User className="w-3.5 h-3.5 text-slate-400" />
-              </button>
-            )}
-
-            {/* Notification Bell with Unread Count */}
-            <button
-              type="button"
-              onClick={() => setIsNotifPopoverOpen(true)}
-              className="relative min-h-[40px] min-w-[40px] px-2.5 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center gap-1 text-xs font-semibold transition-colors"
-              title="مرکز اعلان‌های رویداد"
-            >
-              <Bell className="w-4 h-4" />
-              {unreadNotificationCount > 0 && (
-                <span className="min-w-[18px] h-[18px] px-1 rounded-md bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums">
-                  {unreadNotificationCount}
-                </span>
-              )}
-            </button>
-
-            {/* Theme Toggle */}
-            <button
-              type="button"
-              onClick={() => setIsDark((prev) => !prev)}
-              className="min-h-[40px] min-w-[40px] px-2.5 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center transition-colors"
-              title="تغییر حالت روز و شب"
-            >
-              {isDark ? (
-                <Sun className="w-4 h-4 text-amber-400" />
-              ) : (
-                <Moon className="w-4 h-4 text-slate-600" />
-              )}
-            </button>
-          </div>
-        </div>
-      </div>
-
       {/* Toast Notification */}
       {toastInfo && (
         <div
-          className={`fixed bottom-20 md:bottom-6 left-4 right-4 sm:left-8 sm:right-auto z-50 max-w-md px-4 py-3 rounded-xl shadow-lg text-xs font-semibold flex items-center justify-between ${
+          className={`fixed bottom-20 left-4 right-4 sm:left-8 sm:right-auto z-50 max-w-md px-4 py-3 rounded-xl shadow-lg text-xs font-semibold flex items-center justify-between ${
             toastInfo.isError
               ? 'bg-rose-600 text-white'
               : 'bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900'
@@ -1659,157 +1342,161 @@ export default function App() {
       )}
 
       {/* Main Content Container */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-8 py-6 space-y-6">
+      <main className="flex-1 max-w-4xl w-full min-w-0 mx-auto px-3.5 sm:px-6 py-4 sm:py-5 space-y-5 overflow-x-hidden">
         {!currentGroup ? (
-          /* Clean Production Welcome Empty State / Groups Dashboard */
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-8 sm:p-12 text-center max-w-2xl mx-auto space-y-5 my-6">
-            <Users className="w-12 h-12 text-teal-600 dark:text-teal-400 mx-auto" />
-            <div className="space-y-2">
-              <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100">
-                {groupScopeTab === 'archived'
-                  ? 'هیچ گروه آرشیوشده‌ای وجود ندارد'
-                  : currentUser
-                  ? `خوش آمدید، ${currentUser.displayName}`
-                  : 'به هم‌حساب خوش آمدید'}
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 leading-relaxed max-w-lg mx-auto">
-                {groupScopeTab === 'archived'
-                  ? 'گروه‌هایی که پس از تسویه نهایی آرشیو می‌کنید در این بخش به صورت فقط‌خواندنی نگهداری می‌شوند.'
-                  : 'برای شروع مدیریت دنگ سفر، دورهمی یا هزینه‌های مشترک خانه و زوج‌ها، یک گروه جدید بسازید یا با کد دعوتی که از دوستانتان دریافت کرده‌اید وارد گروه آن‌ها شوید.'}
-              </p>
-            </div>
-
-            {groupScopeTab === 'archived' ? (
-              <button
-                type="button"
-                onClick={() => setGroupScopeTab('active')}
-                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2"
-              >
-                <span>بازگشت به گروه‌های فعال</span>
-              </button>
-            ) : (
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+          /* ==================================================================
+             GROUPS LIST HOME SCREEN (No group tabs shown here)
+             ================================================================== */
+          <div className="space-y-5">
+            {/* Primary Home Actions: New Group & Join with Invite Code */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => setIsNewGroupModalOpen(true)}
-                  className="min-h-[44px] px-6 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold flex items-center gap-2 shadow-xs"
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 shadow-xs transition-colors"
                 >
                   <Plus className="w-4 h-4" />
-                  <span>ساخت گروه جدید (سفر یا خانه)</span>
+                  <span>ساخت گروه جدید</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setIsJoinInviteModalOpen(true)}
-                  className="min-h-[44px] px-5 py-2.5 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs sm:text-sm font-semibold flex items-center gap-2"
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-stone-100 dark:hover:bg-slate-800 border border-stone-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors"
                 >
                   <KeyRound className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                  <span>پیوستن به گروه با کد دعوت</span>
+                  <span>ورود با کد دعوت</span>
                 </button>
               </div>
-            )}
-          </div>
-        ) : (
-          <>
-            {/* Read-Only Archived Banner */}
-            {currentGroup.isArchived && (
-              <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5 text-xs sm:text-sm text-amber-900 dark:text-amber-300 font-semibold">
-                  <Archive className="w-5 h-5 shrink-0" />
-                  <span>
-                    این گروه در وضعیت «آرشیوشده (فقط‌خواندنی)» قرار دارد. تمامی ترازها و تاریخچه حفظ شده‌اند اما امکان ثبت یا ویرایش تراکنش تا زمان خروج از آرشیو غیرفعال است.
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleToggleArchiveGroup(currentGroup)}
-                  className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0"
-                >
-                  <ArchiveRestore className="w-4 h-4" />
-                  <span>خروج از آرشیو و فعال‌سازی مجدد</span>
-                </button>
-              </div>
-            )}
 
-            {/* Group Header Info, Responsive In-Workspace Tab Switcher & KPI Summary Row */}
-            <section className="space-y-4">
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <div>
-                  <h1 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-slate-100">
-                    {currentGroup.name}
-                  </h1>
-                  {currentGroup.description && (
-                    <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-                      {currentGroup.description}
-                    </p>
-                  )}
+              {archivedUserGroups.length > 0 && (
+                <div className="flex items-center gap-1 p-1 bg-stone-200/70 dark:bg-slate-800 rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => setGroupScopeTab('active')}
+                    className={`min-h-[32px] px-3 py-1 text-xs font-semibold rounded-lg transition-colors ${
+                      groupScopeTab === 'active'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    فعال ({activeUserGroups.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGroupScopeTab('archived')}
+                    className={`min-h-[32px] px-3 py-1 text-xs font-semibold rounded-lg transition-colors ${
+                      groupScopeTab === 'archived'
+                        ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    آرشیو ({archivedUserGroups.length})
+                  </button>
                 </div>
+              )}
+            </div>
 
-                {/* Clean unboxed group metadata */}
-                <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                  <span>
-                    هویت من در گروه:{' '}
-                    <strong className="text-teal-700 dark:text-teal-400">
-                      {formatMemberDisplayName(
-                        activeMember,
-                        currentGroup.members
-                      )}
-                    </strong>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    کد دعوت:{' '}
-                    <strong className="font-mono" dir="ltr">
-                      {currentGroup.inviteCode}
-                    </strong>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    تاریخ ایجاد گروه:{' '}
-                    <strong>{formatPersianDate(currentGroup.createdAt)}</strong>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>ارز پایه: {currentGroup.baseCurrency}</span>
+            {scopedGroups.length === 0 ? (
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-8 sm:p-12 text-center space-y-4 my-4">
+                <Users className="w-11 h-11 text-teal-600 dark:text-teal-400 mx-auto" />
+                <div className="space-y-1.5">
+                  <h2 className="text-lg font-extrabold text-slate-900 dark:text-slate-100">
+                    {groupScopeTab === 'archived'
+                      ? 'گروه آرشیوشده‌ای ندارید'
+                      : 'هنوز گروهی ندارید'}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
+                    {groupScopeTab === 'archived'
+                      ? 'گروه‌هایی که آرشیو می‌کنید در این بخش نگهداری می‌شوند.'
+                      : 'یک گروه جدید برای سفر، دورهمی یا هزینه‌های خانه بسازید، یا با کد دعوت دوستانتان وارد گروه آن‌ها شوید.'}
+                  </p>
                 </div>
               </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                {scopedGroups.map((g) => {
+                  const groupTxCount = db.transactions.filter(
+                    (t) => t.groupId === g.id && !t.isDeleted
+                  ).length;
 
-              {/* Visible Group Section Tabs Bar (bound directly to activeTab & currentGroup) */}
-              <div
-                role="tablist"
-                aria-label="بخش‌های گروه"
-                className="flex items-center gap-1.5 p-1.5 bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 overflow-x-auto"
-              >
-                {GROUP_TABS.map((tab) => {
-                  const Icon = tab.icon;
-                  const isActive = activeTab === tab.id;
                   return (
                     <button
-                      key={tab.id}
-                      role="tab"
-                      aria-selected={isActive}
+                      key={g.id}
                       type="button"
-                      onClick={() => setActiveTab(tab.id)}
-                      className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                        isActive
-                          ? 'bg-teal-600 text-white shadow-xs'
-                          : 'text-slate-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800'
-                      }`}
+                      onClick={() => {
+                        setActiveTab('transactions');
+                        persistDb({ ...db, selectedGroupId: g.id });
+                      }}
+                      className="w-full text-right bg-white dark:bg-slate-900 hover:border-teal-500/60 dark:hover:border-teal-500/50 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-5 flex items-center justify-between gap-3 transition-all shadow-2xs hover:shadow-sm"
                     >
-                      <Icon className="w-4 h-4 shrink-0" />
-                      <span>{tab.label}</span>
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div className="w-11 h-11 rounded-2xl bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
+                          <Users className="w-5 h-5" />
+                        </div>
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex items-center gap-2">
+                            <span className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-slate-100 truncate">
+                              {g.name}
+                            </span>
+                            {g.isArchived && (
+                              <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                                (آرشیو)
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2">
+                            <span>{g.members.length} عضو</span>
+                            <span>·</span>
+                            <span>{groupTxCount} تراکنش</span>
+                            <span>·</span>
+                            <span>{g.baseCurrency}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <ChevronLeft className="w-5 h-5 text-slate-400 shrink-0" />
                     </button>
                   );
                 })}
               </div>
+            )}
+          </div>
+        ) : (
+          /* ==================================================================
+             ACTIVE GROUP WORKSPACE (Controlled exclusively by the single bottom bar)
+             ================================================================== */
+          <>
+            {/* Read-Only Archived Notice */}
+            {currentGroup.isArchived && (
+              <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-xs text-amber-900 dark:text-amber-300 font-semibold min-w-0">
+                  <Archive className="w-4 h-4 shrink-0" />
+                  <span className="truncate">این گروه آرشیوشده (فقط‌خواندنی) است.</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleToggleArchiveGroup(currentGroup)}
+                  className="w-9 h-9 rounded-xl bg-amber-600 hover:bg-amber-700 text-white flex items-center justify-center shrink-0 transition-colors"
+                  aria-label="خروج از آرشیو و فعال‌سازی مجدد"
+                  title="خروج از آرشیو و فعال‌سازی مجدد"
+                >
+                  <ArchiveRestore className="w-4 h-4" />
+                </button>
+              </div>
+            )}
 
-              {/* 4-Column Financial Summary Strip (Shown on Transactions tab for immediate visual feedback on tab switches) */}
-              {activeTab === 'transactions' && (
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-                  <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-stone-200 dark:border-slate-800">
-                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                      مجموع کل هزینه‌های گروه
+            {/* TAB 1: TRANSACTIONS (تراکنش‌ها) */}
+            {activeTab === 'transactions' && (
+              <div className="space-y-4 min-w-0">
+                {/* Clean 3-Card Financial Summary Row */}
+                <div className="grid grid-cols-3 gap-2 sm:gap-4 min-w-0">
+                  <div className="bg-white dark:bg-slate-900 p-3 sm:p-4 rounded-2xl border border-stone-200 dark:border-slate-800 min-w-0">
+                    <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+                      کل هزینه‌های گروه
                     </div>
-                    <div className="text-base sm:text-xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums mt-1">
+                    <div className="text-xs sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 tabular-nums mt-1 truncate">
                       {formatCurrency(
                         totalGroupExpenseBase,
                         currentGroup.baseCurrency
@@ -1817,16 +1504,11 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-stone-200 dark:border-slate-800">
-                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                      سهم کل من (
-                      {formatMemberDisplayName(
-                        activeMember,
-                        currentGroup.members
-                      )}
-                      )
+                  <div className="bg-white dark:bg-slate-900 p-3 sm:p-4 rounded-2xl border border-stone-200 dark:border-slate-800 min-w-0">
+                    <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+                      سهم من
                     </div>
-                    <div className="text-base sm:text-xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums mt-1">
+                    <div className="text-xs sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 tabular-nums mt-1 truncate">
                       {formatCurrency(
                         myTotalShareBase,
                         currentGroup.baseCurrency
@@ -1834,71 +1516,46 @@ export default function App() {
                     </div>
                   </div>
 
-                  <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-stone-200 dark:border-slate-800">
-                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                      تراز من در این گروه
+                  <div className="bg-white dark:bg-slate-900 p-3 sm:p-4 rounded-2xl border border-stone-200 dark:border-slate-800 min-w-0">
+                    <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+                      تراز من
                     </div>
                     <div
-                      className={`text-base sm:text-xl font-extrabold tabular-nums mt-1 ${
+                      className={`text-xs sm:text-lg font-extrabold tabular-nums mt-1 truncate ${
                         myNetBalance > 0
                           ? 'text-emerald-700 dark:text-emerald-400'
                           : myNetBalance < 0
                           ? 'text-rose-600 dark:text-rose-400'
-                          : 'text-slate-600 dark:text-slate-400'
+                          : 'text-slate-500'
                       }`}
                     >
                       {myNetBalance > 0
                         ? `+${formatCurrency(
                             myNetBalance,
                             currentGroup.baseCurrency
-                          )} (طلبکار)`
+                          )}`
                         : myNetBalance < 0
                         ? `-${formatCurrency(
                             Math.abs(myNetBalance),
                             currentGroup.baseCurrency
-                          )} (بدهکار)`
-                        : '۰ (بی‌حساب)'}
-                    </div>
-                  </div>
-
-                  <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-stone-200 dark:border-slate-800 flex flex-col justify-between">
-                    <div className="text-xs text-slate-500 dark:text-slate-400">
-                      ساده‌سازی بدهی‌های گروه
-                    </div>
-                    <div className="flex items-center justify-between gap-2 mt-1">
-                      <span className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 tabular-nums">
-                        {settlements.length === 0
-                          ? 'تسویه کامل'
-                          : `${settlements.length} انتقال تا تسویه`}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('balances')}
-                        className="text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline whitespace-nowrap"
-                      >
-                        مشاهده و تسویه ←
-                      </button>
+                          )}`
+                        : 'تسویه (۰)'}
                     </div>
                   </div>
                 </div>
-              )}
-            </section>
 
-            {/* Active Tab Viewport */}
-            {activeTab === 'transactions' && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                {/* Main Transactions Feed (8 cols on desktop) */}
-                <div className="lg:col-span-8 bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4">
-                  {/* Filter & Search Bar */}
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 pb-3 border-b border-stone-100 dark:border-slate-800">
+                {/* Transactions Feed Card */}
+                <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-3.5 sm:p-5 space-y-4 min-w-0">
+                  {/* Search & Filter Bar */}
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5 pb-3 border-b border-stone-100 dark:border-slate-800">
                     <div className="relative flex-1">
                       <Search className="w-4 h-4 text-slate-400 absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                       <input
                         type="text"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="جستجو در عنوان یا یادداشت تراکنش‌ها..."
-                        className="w-full min-h-[42px] pr-10 pl-3 py-2 rounded-xl bg-stone-50 dark:bg-slate-800/70 border border-stone-200 dark:border-slate-700 text-xs sm:text-sm"
+                        placeholder="جستجو در تراکنش‌ها..."
+                        className="w-full min-h-[40px] pr-10 pl-3 py-1.5 rounded-xl bg-stone-50 dark:bg-slate-800/70 border border-stone-200 dark:border-slate-700 text-xs sm:text-sm"
                       />
                     </div>
 
@@ -1907,8 +1564,8 @@ export default function App() {
                         {(
                           [
                             { id: 'all', label: 'همه' },
-                            { id: 'expense', label: 'هزینه‌ها' },
-                            { id: 'transfer', label: 'تسویه‌ها' },
+                            { id: 'expense', label: 'هزینه' },
+                            { id: 'transfer', label: 'تسویه' },
                             { id: 'income', label: 'درآمد' },
                           ] as {
                             id: 'all' | TransactionType;
@@ -1919,7 +1576,7 @@ export default function App() {
                             key={t.id}
                             type="button"
                             onClick={() => setTypeFilter(t.id)}
-                            className={`min-h-[34px] px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                            className={`min-h-[32px] px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
                               typeFilter === t.id
                                 ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                                 : 'text-slate-600 dark:text-slate-400'
@@ -1937,9 +1594,10 @@ export default function App() {
                             e.target.value as 'all' | CategoryId
                           )
                         }
-                        className="min-h-[40px] px-3 py-1.5 rounded-xl bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs font-medium"
+                        aria-label="فیلتر دسته‌بندی"
+                        className="min-h-[38px] px-2.5 py-1 rounded-xl bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs font-medium"
                       >
-                        <option value="all">همه دسته‌بندی‌ها</option>
+                        <option value="all">همه دسته‌ها</option>
                         {getGroupCategories(currentGroup).map((c) => (
                           <option key={c.id} value={c.id}>
                             {c.iconName} {c.nameFa}
@@ -1951,27 +1609,13 @@ export default function App() {
 
                   {/* Transactions List */}
                   {filteredTransactions.length === 0 ? (
-                    <div className="py-12 text-center space-y-3">
+                    <div className="py-12 text-center space-y-2">
                       <div className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                        هنوز تراکنشی در این گروه ثبت نشده است
+                        تراکنشی یافت نشد
                       </div>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        اولین هزینه، تسویه حساب یا درآمد مشترک گروه را ثبت کنید.
+                        برای ثبت هزینه یا تسویه جدید، دکمه شناور + در پایین صفحه را بزنید.
                       </p>
-                      {!currentGroup.isArchived && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingTx(null);
-                            setPrefillTransfer(null);
-                            setIsTxModalOpen(true);
-                          }}
-                          className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-600 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                        >
-                          <Plus className="w-4 h-4" />
-                          <span>ثبت اولین تراکنش</span>
-                        </button>
-                      )}
                     </div>
                   ) : (
                     <div className="divide-y divide-stone-100 dark:divide-slate-800">
@@ -1997,23 +1641,10 @@ export default function App() {
                         const mySplit = tx.splits.find(
                           (s) => s.memberId === currentGroup.activeMemberId
                         );
-                        const myPaid = tx.payers.find(
-                          (p) => p.memberId === currentGroup.activeMemberId
-                        );
                         const canModify = canMemberModifyTransaction(
                           currentGroup,
                           tx
                         );
-
-                        const splitMethodLabel =
-                          tx.splitMethod === 'equal'
-                            ? 'تقسیم مساوی'
-                            : tx.splitMethod === 'percentage'
-                            ? 'تقسیم درصدی'
-                            : tx.splitMethod === 'shares'
-                            ? 'تقسیم سهمی'
-                            : 'مبلغ دقیق';
-
                         const transferTargetMember = currentGroup.members.find(
                           (m) => m.id === tx.splits[0]?.memberId
                         );
@@ -2021,11 +1652,11 @@ export default function App() {
                         return (
                           <div
                             key={tx.id}
-                            className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-stone-50/60 dark:hover:bg-slate-800/30 px-2 rounded-xl transition-colors"
+                            className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 hover:bg-stone-50/60 dark:hover:bg-slate-800/30 px-1.5 sm:px-2 rounded-xl transition-colors min-w-0"
                           >
-                            <div className="flex items-start gap-3">
+                            <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
                               <div
-                                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
+                                className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
                                   tx.type === 'expense'
                                     ? 'bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400'
                                     : tx.type === 'transfer'
@@ -2034,23 +1665,29 @@ export default function App() {
                                 }`}
                               >
                                 {tx.type === 'expense' ? (
-                                  <Receipt className="w-5 h-5" />
+                                  <Receipt className="w-4 h-4 sm:w-5 sm:h-5" />
                                 ) : tx.type === 'transfer' ? (
-                                  <ArrowLeftRight className="w-5 h-5" />
+                                  <ArrowLeftRight className="w-4 h-4 sm:w-5 sm:h-5" />
                                 ) : (
-                                  <TrendingUp className="w-5 h-5" />
+                                  <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5" />
                                 )}
                               </div>
 
-                              <div className="space-y-1">
-                                <div className="font-bold text-sm sm:text-base text-slate-900 dark:text-slate-100">
-                                  {tx.title}
+                              <div className="space-y-1 min-w-0 flex-1">
+                                {/* Compact Single-Line Transaction Header: Title + Persian Date Inline */}
+                                <div className="flex items-center justify-between gap-2 min-w-0">
+                                  <span className="font-bold text-sm sm:text-base text-slate-900 dark:text-slate-100 truncate">
+                                    {tx.title}
+                                  </span>
+                                  <span className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums shrink-0">
+                                    {formatPersianDate(tx.date)}
+                                  </span>
                                 </div>
 
                                 <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
                                   {tx.type === 'transfer' ? (
-                                    <span>
-                                      انتقال وجه از{' '}
+                                    <span className="truncate">
+                                      از{' '}
                                       <strong className="text-slate-700 dark:text-slate-200">
                                         {payerNames}
                                       </strong>{' '}
@@ -2062,56 +1699,40 @@ export default function App() {
                                         )}
                                       </strong>
                                     </span>
-                                    ) : (
-                                      <>
-                                        <span>
-                                          {
-                                            getCategoryMeta(
-                                              tx.category,
-                                              currentGroup
-                                            ).iconName
-                                          }{' '}
-                                          {
-                                            getCategoryMeta(
-                                              tx.category,
-                                              currentGroup
-                                            ).nameFa
-                                          }
-                                        </span>
-                                        <span aria-hidden="true">·</span>
-                                        <span>
-                                          {tx.type === 'income'
-                                            ? `دریافت توسط ${payerNames}`
-                                            : `پرداخت توسط ${payerNames}`}
-                                        </span>
-                                        <span aria-hidden="true">·</span>
-                                        <span>{splitMethodLabel}</span>
-                                      </>
-                                    )}
-                                    <span aria-hidden="true">·</span>
-                                    <span className="tabular-nums font-medium text-slate-600 dark:text-slate-300">
-                                      تاریخ تراکنش: {formatPersianDate(tx.date)}
-                                    </span>
-                                    {tx.createdAt && (
-                                      <>
-                                        <span aria-hidden="true">·</span>
-                                        <span className="tabular-nums text-[11px] text-slate-400">
-                                          ثبت: {formatPersianDateTime(tx.createdAt)}
-                                        </span>
-                                      </>
-                                    )}
-                                  </div>
-
-                                  {tx.note && (
-                                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                                      یادداشت: {tx.note}
-                                    </p>
+                                  ) : (
+                                    <>
+                                      <span className="truncate">
+                                        {
+                                          getCategoryMeta(
+                                            tx.category,
+                                            currentGroup
+                                          ).iconName
+                                        }{' '}
+                                        {
+                                          getCategoryMeta(
+                                            tx.category,
+                                            currentGroup
+                                          ).nameFa
+                                        }
+                                      </span>
+                                      <span aria-hidden="true">·</span>
+                                      <span className="truncate">
+                                        پرداخت: {payerNames}
+                                      </span>
+                                    </>
                                   )}
                                 </div>
+
+                                {tx.note && (
+                                  <p className="text-xs text-slate-400 dark:text-slate-500 truncate">
+                                    {tx.note}
+                                  </p>
+                                )}
+                              </div>
                             </div>
 
                             <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0 border-t sm:border-t-0 border-stone-100 dark:border-slate-800 pt-2 sm:pt-0">
-                              <div className="text-right sm:text-left">
+                              <div className="text-right sm:text-left min-w-0">
                                 <div className="text-sm sm:text-base font-extrabold text-slate-900 dark:text-slate-100 tabular-nums">
                                   {formatCurrency(tx.amount, tx.currency)}
                                 </div>
@@ -2122,9 +1743,7 @@ export default function App() {
                                     {formatCurrency(
                                       tx.baseAmount,
                                       currentGroup.baseCurrency
-                                    )}{' '}
-                                    (نرخ:{' '}
-                                    {tx.exchangeRate.toLocaleString('en-US')})
+                                    )}
                                   </div>
                                 )}
 
@@ -2136,16 +1755,11 @@ export default function App() {
                                           tx.currency
                                         )}`
                                       : 'شامل من نیست'}
-                                    {myPaid &&
-                                      ` · پرداخت من: ${formatCurrency(
-                                        myPaid.amount,
-                                        tx.currency
-                                      )}`}
                                   </div>
                                 )}
                               </div>
 
-                              <div className="flex items-center gap-1">
+                              <div className="flex items-center gap-1 shrink-0">
                                 {canModify ? (
                                   <>
                                     <button
@@ -2155,30 +1769,31 @@ export default function App() {
                                         setPrefillTransfer(null);
                                         setIsTxModalOpen(true);
                                       }}
-                                      className="min-h-[36px] min-w-[36px] px-2 rounded-lg text-slate-500 hover:text-teal-700 dark:hover:text-teal-400 hover:bg-stone-100 dark:hover:bg-slate-800 flex items-center justify-center gap-1 text-xs"
+                                      className="w-8 h-8 rounded-lg text-slate-500 hover:text-teal-700 dark:hover:text-teal-400 hover:bg-stone-100 dark:hover:bg-slate-800 flex items-center justify-center transition-colors"
+                                      aria-label="ویرایش تراکنش"
+                                      title="ویرایش"
                                     >
-                                      <Edit3 className="w-3.5 h-3.5" />
-                                      <span>ویرایش</span>
+                                      <Edit3 className="w-4 h-4" />
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() =>
                                         handleSoftDeleteTransaction(tx)
                                       }
-                                      className="min-h-[36px] min-w-[36px] px-2 rounded-lg text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center justify-center gap-1 text-xs"
+                                      className="w-8 h-8 rounded-lg text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 flex items-center justify-center transition-colors"
+                                      aria-label="حذف تراکنش"
+                                      title="حذف"
                                     >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                      <span>حذف</span>
+                                      <Trash2 className="w-4 h-4" />
                                     </button>
                                   </>
                                 ) : (
-                                  <span className="text-[11px] text-slate-400 flex items-center gap-1 px-2 py-1">
-                                    <Lock className="w-3 h-3" />
-                                    <span>
-                                      {currentGroup.isArchived
-                                        ? 'آرشیوشده'
-                                        : 'فقط ثبت‌کننده/مدیر'}
-                                    </span>
+                                  <span
+                                    className="w-8 h-8 text-slate-400 flex items-center justify-center"
+                                    title="قفل شده"
+                                    aria-label="قفل شده"
+                                  >
+                                    <Lock className="w-3.5 h-3.5" />
                                   </span>
                                 )}
                               </div>
@@ -2190,110 +1805,26 @@ export default function App() {
                   )}
                 </div>
 
-                {/* Desktop Side Column: Quick Balances, Member Connection Status & Suggested Settlements (4 cols) */}
-                <div className="lg:col-span-4 space-y-5">
-                  <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-5 space-y-4">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
-                        تراز و وضعیت اتصال اعضا
-                      </h3>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('balances')}
-                        className="text-xs font-semibold text-teal-700 dark:text-teal-400 hover:underline"
-                      >
-                        جزئیات تسویه
-                      </button>
-                    </div>
-
-                    <div className="space-y-2.5">
-                      {balances.map((b) => {
-                        const memberObj = currentGroup.members.find(
-                          (m) => m.id === b.memberId
-                        );
-                        const isClaimed = Boolean(memberObj?.linkedUserId);
-
-                        return (
-                          <div
-                            key={b.memberId}
-                            className="flex items-center justify-between text-xs sm:text-sm py-2 border-b border-stone-100 dark:border-slate-800/70 last:border-0"
-                          >
-                            <div>
-                              <div className="font-medium text-slate-800 dark:text-slate-200">
-                                {b.memberName}{' '}
-                                {b.memberId === currentGroup.activeMemberId &&
-                                  '(من)'}
-                              </div>
-                              <div className="text-[10px] text-slate-400 mt-0.5">
-                                {isClaimed
-                                  ? '🟢 متصل'
-                                  : '⚪ آفلاین (در انتظار اتصال)'}
-                              </div>
-                            </div>
-
-                            <span
-                              className={`font-bold tabular-nums ${
-                                b.netBalanceBase > 0
-                                  ? 'text-emerald-700 dark:text-emerald-400'
-                                  : b.netBalanceBase < 0
-                                  ? 'text-rose-600 dark:text-rose-400'
-                                  : 'text-slate-400'
-                              }`}
-                            >
-                              {b.netBalanceBase > 0
-                                ? `+${formatCurrency(
-                                    b.netBalanceBase,
-                                    currentGroup.baseCurrency
-                                  )}`
-                                : b.netBalanceBase < 0
-                                ? `-${formatCurrency(
-                                    Math.abs(b.netBalanceBase),
-                                    currentGroup.baseCurrency
-                                  )}`
-                                : '۰'}
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {settlements.length > 0 && !currentGroup.isArchived && (
-                      <div className="pt-3 border-t border-stone-200 dark:border-slate-800 space-y-2.5">
-                        <div className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                          پیشنهاد سریع تسویه حساب:
-                        </div>
-                        {settlements.map((s, idx) => (
-                          <div
-                            key={idx}
-                            className="p-3 rounded-xl bg-stone-50 dark:bg-slate-800/60 flex items-center justify-between gap-2 text-xs"
-                          >
-                            <div>
-                              <div className="font-semibold text-slate-800 dark:text-slate-200">
-                                {s.fromMemberName} ← {s.toMemberName}
-                              </div>
-                              <div className="font-bold text-teal-700 dark:text-teal-400 tabular-nums mt-0.5">
-                                {formatCurrency(
-                                  s.amountBase,
-                                  currentGroup.baseCurrency
-                                )}
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => handleMarkSettlementPaid(s)}
-                              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-semibold whitespace-nowrap"
-                            >
-                              ثبت تسویه
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
+                {/* Single Prominent Circular Icon-Only "+" Button to Add a Transaction */}
+                {!currentGroup.isArchived && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingTx(null);
+                      setPrefillTransfer(null);
+                      setIsTxModalOpen(true);
+                    }}
+                    className="fixed bottom-20 left-5 sm:left-8 z-30 w-14 h-14 rounded-full bg-teal-600 hover:bg-teal-700 text-white shadow-lg flex items-center justify-center transition-transform active:scale-95 cursor-pointer"
+                    aria-label="ثبت تراکنش"
+                    title="ثبت تراکنش"
+                  >
+                    <Plus className="w-6 h-6" />
+                  </button>
+                )}
               </div>
             )}
 
+            {/* TAB 2: BALANCES (تراز) */}
             {activeTab === 'balances' && (
               <BalancesView
                 group={currentGroup}
@@ -2304,69 +1835,29 @@ export default function App() {
               />
             )}
 
+            {/* TAB 3: REPORTS (گزارش‌ها) */}
             {activeTab === 'analytics' && (
               <AnalyticsAndRecurringView
                 group={currentGroup}
                 transactions={db.transactions}
-                recurringTemplates={groupRecurringTemplates}
                 totalGroupExpenseBase={totalGroupExpenseBase}
                 myTotalShareBase={myTotalShareBase}
                 persianMonthFilter={persianMonthFilter}
                 onChangeMonthFilter={setPersianMonthFilter}
-                onExportExcel={handleExportExcel}
-                onAddRecurringTemplate={async (tpl) => {
-                  if (currentGroup.isArchived) return;
-                  const newRec: RecurringExpenseTemplate = {
-                    ...tpl,
-                    id: `rec-${Date.now()}`,
-                    groupId: currentGroup.id,
-                  };
-                  await persistDb({
-                    ...db,
-                    recurringTemplates: [...db.recurringTemplates, newRec],
-                  });
-                  await storageService.createExpenseInCloud(currentGroup.id, {
-                    recurringTemplate: newRec,
-                  });
-                  showToast(`الگوی تکراری «${newRec.title}» ذخیره شد.`);
-                }}
-                onDeleteRecurringTemplate={async (id) => {
-                  if (currentGroup.isArchived) return;
-                  await persistDb({
-                    ...db,
-                    recurringTemplates: db.recurringTemplates.filter(
-                      (r) => r.id !== id
-                    ),
-                  });
-                  await storageService.deleteExpenseOrRecurringInCloud(
-                    currentGroup.id,
-                    { recurringId: id }
-                  );
-                  showToast('الگوی هزینه تکراری حذف شد.');
-                }}
-                onGenerateRecurringExpense={handleGenerateRecurringExpense}
-                onGenerateAllRecurringForMonth={
-                  handleGenerateAllRecurringForMonth
-                }
               />
             )}
 
-            {activeTab === 'history' && (
-              <HistoryAndTrashView
-                group={currentGroup}
-                activityLogs={groupActivityLogs}
-                deletedTransactions={deletedTransactions}
-                onRestoreTransaction={handleRestoreTransaction}
-                onPermanentDeleteTransaction={handlePermanentDeleteTransaction}
-              />
-            )}
-
+            {/* TAB 4: SETTINGS (تنظیمات) */}
             {activeTab === 'settings' && currentUser && (
               <MembersAndSettingsView
                 group={currentGroup}
                 currentUser={currentUser}
                 transactions={db.transactions}
                 recurringTemplates={groupRecurringTemplates}
+                activityLogs={groupActivityLogs}
+                deletedTransactions={deletedTransactions}
+                onRestoreTransaction={handleRestoreTransaction}
+                onPermanentDeleteTransaction={handlePermanentDeleteTransaction}
                 onUpdateGroup={async (updatedGroup, logDesc) => {
                   const nextGroups = db.groups.map((g) =>
                     g.id === updatedGroup.id ? updatedGroup : g
@@ -2398,26 +1889,6 @@ export default function App() {
                 onLeaveGroup={handleLeaveGroup}
                 onPermanentDeleteGroup={handlePermanentDeleteGroup}
                 onToggleMuteGroup={handleToggleMuteGroup}
-                onToggleBrowserNotifications={async () => {
-                  const updatedUser: UserProfile = {
-                    ...currentUser,
-                    browserNotificationsEnabled:
-                      !currentUser.browserNotificationsEnabled,
-                  };
-                  await persistDb({
-                    ...db,
-                    users: db.users.map((u) =>
-                      u.userId === currentUser.userId ? updatedUser : u
-                    ),
-                  });
-                  await storageService.syncUserProfile(updatedUser);
-                  showToast(
-                    updatedUser.browserNotificationsEnabled
-                      ? 'اعلان‌های مرورگر برای حساب شما فعال شد.'
-                      : 'اعلان‌های مرورگر غیرفعال شد.'
-                  );
-                }}
-                onOpenJoinInviteModal={() => setIsJoinInviteModalOpen(true)}
                 onExportExcel={handleExportExcel}
                 onExportCsv={handleExportCsv}
                 onExportJson={() =>
@@ -2443,33 +1914,35 @@ export default function App() {
         )}
       </main>
 
-      {/* Mobile Fixed Bottom Navigation Bar — ONLY rendered when an active group is selected */}
+      {/* SINGLE Bottom Navigation Bar ONLY (Rendered when inside a group) */}
       {currentGroup && (
         <nav
-          aria-label="منوی پایین موبایل"
-          className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-stone-200 dark:border-slate-800 grid grid-cols-5 items-center"
+          aria-label="منوی گروه"
+          className="fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-stone-200 dark:border-slate-800"
         >
-          {GROUP_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const isActive = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`min-h-[44px] flex flex-col items-center justify-center ${
-                  isActive
-                    ? 'text-teal-700 dark:text-teal-400 font-bold'
-                    : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                <Icon className="w-5 h-5" />
-                <span className="text-[10px] mt-0.5 whitespace-nowrap">
-                  {tab.shortLabel}
-                </span>
-              </button>
-            );
-          })}
+          <div className="max-w-lg mx-auto h-full grid grid-cols-4 items-center px-2">
+            {GROUP_BOTTOM_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`h-12 rounded-xl flex flex-col items-center justify-center transition-colors cursor-pointer ${
+                    isActive
+                      ? 'text-teal-700 dark:text-teal-400 font-extrabold'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <Icon className="w-5 h-5" />
+                  <span className="text-[11px] mt-1 whitespace-nowrap">
+                    {tab.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </nav>
       )}
 
@@ -2562,11 +2035,13 @@ export default function App() {
         </>
       )}
 
-      {/* Frictionless Onboarding or Profile Settings Modal */}
+      {/* Profile & App Settings Modal (Includes PWA Install Button & Theme Toggle) */}
       <ProfileAndOnboardingModal
         isOpen={needsInitialOnboarding || isProfileModalOpen}
         isInitialOnboarding={needsInitialOnboarding}
         currentUser={currentUser}
+        isDark={isDark}
+        onToggleTheme={() => setIsDark((prev) => !prev)}
         onClose={() => setIsProfileModalOpen(false)}
         onSaveProfile={handleSaveUserProfile}
       />

@@ -1,6 +1,15 @@
 export type GroupType = 'trip' | 'household';
 
-export type CurrencyCode = 'IRT' | 'IRR' | 'USD' | 'EUR' | 'TRY' | 'AED' | 'GBP';
+export type BuiltInCurrencyCode =
+  | 'IRT'
+  | 'IRR'
+  | 'USD'
+  | 'EUR'
+  | 'TRY'
+  | 'AED'
+  | 'GBP';
+
+export type CurrencyCode = BuiltInCurrencyCode | (string & {});
 
 export type TransactionType = 'expense' | 'transfer' | 'income';
 

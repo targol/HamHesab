@@ -1,11 +1,11 @@
 import * as XLSX from 'xlsx';
 import { Group, MemberBalance, SuggestedSettlement, Transaction } from '../types';
 import {
-  CURRENCIES,
   formatMemberDisplayName,
   formatPersianDate,
   formatPersianDateTime,
   getCategoryMeta,
+  getCurrencyMeta,
   getGroupCategories,
   getPersianMonthLabel,
 } from './formatters';
@@ -40,7 +40,7 @@ export function exportGroupToExcel(
   if (!wb.Workbook) wb.Workbook = {};
   wb.Workbook.Views = [{ RTL: true }];
 
-  const baseCurrencySymbol = CURRENCIES[group.baseCurrency]?.symbol || group.baseCurrency;
+  const baseCurrencySymbol = getCurrencyMeta(group.baseCurrency).symbol;
 
   // ============================================================================
   // Sheet 1: تراکنش‌ها
@@ -71,7 +71,7 @@ export function exportGroupToExcel(
       'نوع': TX_TYPE_LABELS[tx.type] || tx.type,
       'دسته‌بندی': catMeta.nameFa,
       'مبلغ': tx.amount,
-      'ارز': CURRENCIES[tx.currency]?.symbol || tx.currency,
+      'ارز': getCurrencyMeta(tx.currency).symbol,
       'نرخ تبدیل': tx.exchangeRate || 1,
       [`معادل (${baseCurrencySymbol})`]: Math.round(tx.baseAmount),
       'پرداخت‌کننده': payersText,

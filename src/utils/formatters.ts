@@ -12,9 +12,12 @@ export interface CurrencyMeta {
   nameFa: string;
   symbol: string;
   defaultRateToIRT: number;
+  isCustom?: boolean;
 }
 
-export const CURRENCIES: Record<CurrencyCode, CurrencyMeta> = {
+const CUSTOM_CURRENCIES_STORAGE_KEY = 'hamhesab_custom_currencies_v1';
+
+export const BUILT_IN_CURRENCIES: Record<string, CurrencyMeta> = {
   IRT: {
     code: 'IRT',
     nameFa: 'تومان ایران',
@@ -58,6 +61,141 @@ export const CURRENCIES: Record<CurrencyCode, CurrencyMeta> = {
     defaultRateToIRT: 92000,
   },
 };
+
+export const CURRENCIES: Record<string, CurrencyMeta> = {
+  ...BUILT_IN_CURRENCIES,
+};
+
+const currencyListeners = new Set<() => void>();
+
+function loadCustomCurrenciesFromStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const raw = localStorage.getItem(CUSTOM_CURRENCIES_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as CurrencyMeta[];
+    if (!Array.isArray(parsed)) return;
+    for (const item of parsed) {
+      if (item && typeof item.code === 'string' && item.code.trim()) {
+        const cleanCode = item.code.trim().toUpperCase();
+        if (!BUILT_IN_CURRENCIES[cleanCode]) {
+          CURRENCIES[cleanCode] = {
+            code: cleanCode,
+            nameFa: item.nameFa?.trim() || cleanCode,
+            symbol: item.symbol?.trim() || item.nameFa?.trim() || cleanCode,
+            defaultRateToIRT: Number(item.defaultRateToIRT) || 1,
+            isCustom: true,
+          };
+        }
+      }
+    }
+  } catch {
+    // ignore storage parse errors
+  }
+}
+
+loadCustomCurrenciesFromStorage();
+
+function saveCustomCurrenciesToStorage(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const customList = Object.values(CURRENCIES).filter((c) => c.isCustom);
+    localStorage.setItem(CUSTOM_CURRENCIES_STORAGE_KEY, JSON.stringify(customList));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function subscribeCurrencies(listener: () => void): () => void {
+  currencyListeners.add(listener);
+  return () => {
+    currencyListeners.delete(listener);
+  };
+}
+
+function notifyCurrencyListeners(): void {
+  currencyListeners.forEach((fn) => fn());
+}
+
+export function getCurrencyMeta(code: CurrencyCode): CurrencyMeta {
+  const clean = (code || 'IRT').trim().toUpperCase();
+  if (CURRENCIES[clean]) {
+    return CURRENCIES[clean];
+  }
+  return {
+    code: clean,
+    nameFa: clean,
+    symbol: clean,
+    defaultRateToIRT: 1,
+    isCustom: true,
+  };
+}
+
+export function getAllCurrencies(extraCodes: string[] = []): CurrencyMeta[] {
+  loadCustomCurrenciesFromStorage();
+  const list = [...Object.values(CURRENCIES)];
+  const seen = new Set(list.map((c) => c.code));
+  for (const rawCode of extraCodes) {
+    if (!rawCode) continue;
+    const clean = rawCode.trim().toUpperCase();
+    if (clean && !seen.has(clean)) {
+      seen.add(clean);
+      const fallback: CurrencyMeta = {
+        code: clean,
+        nameFa: clean,
+        symbol: clean,
+        defaultRateToIRT: 1,
+        isCustom: true,
+      };
+      CURRENCIES[clean] = fallback;
+      list.push(fallback);
+    }
+  }
+  return list;
+}
+
+export function addCustomCurrency(
+  rawCode: string,
+  rawNameFa?: string
+): { ok: boolean; currency?: CurrencyMeta; error?: string } {
+  const code = toEnglishDigits(rawCode || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+
+  if (code.length < 2 || code.length > 5) {
+    return {
+      ok: false,
+      error: 'کد ارز باید بین ۲ تا ۵ حرف انگلیسی باشد (مثلاً CAD، GEL، IQD).',
+    };
+  }
+
+  const trimmedName = (rawNameFa || '').trim();
+  const existing = CURRENCIES[code];
+  if (existing && !existing.isCustom) {
+    return {
+      ok: true,
+      currency: existing,
+    };
+  }
+
+  const meta: CurrencyMeta = {
+    code,
+    nameFa: trimmedName || existing?.nameFa || code,
+    symbol: trimmedName || existing?.symbol || code,
+    defaultRateToIRT: existing?.defaultRateToIRT || 1,
+    isCustom: true,
+  };
+
+  CURRENCIES[code] = meta;
+  saveCustomCurrenciesToStorage();
+  notifyCurrencyListeners();
+
+  return {
+    ok: true,
+    currency: meta,
+  };
+}
 
 export interface CategoryMeta {
   id: CategoryId;
@@ -311,7 +449,7 @@ export function formatNumber(value: number, maxFractionDigits = 0): string {
 }
 
 export function formatCurrency(amount: number, currency: CurrencyCode = 'IRT'): string {
-  const meta = CURRENCIES[currency] || CURRENCIES.IRT;
+  const meta = getCurrencyMeta(currency);
   const isForeignDecimal = currency !== 'IRT' && currency !== 'IRR' && Math.abs(amount) % 1 !== 0;
   const formatted = formatNumber(Math.abs(amount), isForeignDecimal ? 2 : 0);
   const sign = amount < 0 ? '-' : '';
@@ -323,8 +461,13 @@ export function getDefaultExchangeRate(
   baseCurrency: CurrencyCode
 ): number {
   if (fromCurrency === baseCurrency) return 1;
-  const fromToIRT = CURRENCIES[fromCurrency]?.defaultRateToIRT || 1;
-  const baseToIRT = CURRENCIES[baseCurrency]?.defaultRateToIRT || 1;
+  const fromMeta = CURRENCIES[fromCurrency];
+  const baseMeta = CURRENCIES[baseCurrency];
+  if (!fromMeta || !baseMeta || fromMeta.isCustom || baseMeta.isCustom) {
+    return 1;
+  }
+  const fromToIRT = fromMeta.defaultRateToIRT || 1;
+  const baseToIRT = baseMeta.defaultRateToIRT || 1;
   const ratio = fromToIRT / baseToIRT;
   return ratio >= 10 ? Math.round(ratio) : Number(ratio.toFixed(4));
 }

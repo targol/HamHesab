@@ -376,7 +376,15 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
       );
     }
 
-    // 2. Insert or update the group record in `groups`
+    // 2. Insert or update the group record in `groups` (silently default type to 'trip' for D1 CHECK constraint compatibility)
+    const safeType = g.type === 'household' ? 'household' : 'trip';
+    const safeBaseCurrency = (g.baseCurrency || 'IRT').trim().toUpperCase();
+    const safeSplitMethod = ['equal', 'exact', 'percentage', 'shares'].includes(
+      g.defaultSplitMethod
+    )
+      ? g.defaultSplitMethod
+      : 'equal';
+
     statements.push(
       env.DB.prepare(
         `INSERT INTO groups (id, invite_code, name, description, type, base_currency, permission_mode, default_split_method, creator_user_id, is_archived, created_at)
@@ -394,10 +402,10 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         g.inviteCode,
         g.name,
         g.description || null,
-        g.type || 'trip',
-        g.baseCurrency || 'IRT',
+        safeType,
+        safeBaseCurrency,
         g.permissionMode || 'open',
-        g.defaultSplitMethod || 'equal',
+        safeSplitMethod,
         creatorUserId,
         g.isArchived ? 1 : 0,
         groupCreatedAt
