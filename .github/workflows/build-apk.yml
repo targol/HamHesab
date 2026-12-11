@@ -42,9 +42,11 @@ jobs:
 
       - name: Install Android Build Tools & Platform Tools
         run: |
-          yes | sdkmanager --licenses > /dev/null 2>&1 || true
-          sdkmanager "platform-tools" "build-tools;34.0.0" "platforms;android-34"
-          ls -la "$ANDROID_HOME"
+          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_HOME=$SDK_DIR" >> $GITHUB_ENV
+          yes | sdkmanager --sdk_root="$SDK_DIR" --licenses > /dev/null 2>&1 || true
+          sdkmanager --sdk_root="$SDK_DIR" "platform-tools" "build-tools;34.0.0" "platforms;android-34"
+          ls -la "$SDK_DIR/build-tools"
 
       - name: Install Bubblewrap CLI
         run: npm install -g @bubblewrap/cli
@@ -56,14 +58,9 @@ jobs:
             const fs = require("fs");
             const path = require("path");
             const os = require("os");
-            const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
-            if (!sdkPath) {
-              console.error("ANDROID_HOME is not set!");
-              process.exit(1);
-            }
             const config = {
               jdkPath: process.env.JAVA_HOME,
-              androidSdkPath: sdkPath
+              androidSdkPath: process.env.ANDROID_HOME
             };
             fs.writeFileSync(path.join(os.homedir(), ".bubblewrap", "config.json"), JSON.stringify(config, null, 2));
             console.log("Bubblewrap config:", JSON.stringify(config));
