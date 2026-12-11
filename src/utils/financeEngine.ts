@@ -234,6 +234,90 @@ export function distributeHighPrecisionPercentages(count: number): number[] {
 }
 
 /**
+ * Rebalances active members' defaultPercentage values so they always sum to exactly 100%,
+ * affecting only future transactions (past transactions store their own immutable splits).
+ * - On remove/archive: scales remaining active members proportionally to 100% (preserving custom ratios).
+ * - On add/unarchive: allocates 100/N to each newly added active member and scales existing active
+ *   members proportionally to fill the remaining (N-k)/N * 100% share.
+ * - With forceEqual=true (or when prior active sum <= 0): distributes 100% equally across active members.
+ */
+export function rebalanceMemberPercentages<
+  T extends { id: string; isArchived?: boolean; defaultPercentage?: number }
+>(
+  members: T[],
+  options?: { newlyAddedIds?: string[]; forceEqual?: boolean }
+): T[] {
+  const PRECISION = 6;
+  const activeMembers = members.filter((m) => !m.isArchived);
+  const activeCount = activeMembers.length;
+
+  if (activeCount === 0) {
+    return members.map((m) => ({ ...m, defaultPercentage: 0 }));
+  }
+
+  const newlyAddedSet = new Set(options?.newlyAddedIds || []);
+  const forceEqual = Boolean(options?.forceEqual);
+
+  const existingActive = activeMembers.filter((m) => !newlyAddedSet.has(m.id));
+  const newlyAddedActive = activeMembers.filter((m) => newlyAddedSet.has(m.id));
+
+  const existingSum = existingActive.reduce(
+    (sum, m) =>
+      sum +
+      (typeof m.defaultPercentage === 'number' &&
+      Number.isFinite(m.defaultPercentage) &&
+      m.defaultPercentage > 0
+        ? m.defaultPercentage
+        : 0),
+    0
+  );
+
+  const pctById = new Map<string, number>();
+
+  if (forceEqual || existingActive.length === 0 || existingSum <= 0.0001) {
+    const equalPcts = distributeHighPrecisionPercentages(activeCount);
+    activeMembers.forEach((m, idx) => {
+      pctById.set(m.id, equalPcts[idx] ?? 0);
+    });
+  } else {
+    const newSharePerMember =
+      newlyAddedActive.length > 0 ? 100 / activeCount : 0;
+    const totalForNew = newSharePerMember * newlyAddedActive.length;
+    const targetForExisting = Math.max(0, 100 - totalForNew);
+
+    let running = 0;
+    activeMembers.forEach((m, idx) => {
+      if (idx === activeCount - 1) {
+        pctById.set(m.id, Math.max(0, Number((100 - running).toFixed(PRECISION))));
+        return;
+      }
+
+      let rawPct: number;
+      if (newlyAddedSet.has(m.id)) {
+        rawPct = newSharePerMember;
+      } else {
+        const prev =
+          typeof m.defaultPercentage === 'number' &&
+          Number.isFinite(m.defaultPercentage) &&
+          m.defaultPercentage > 0
+            ? m.defaultPercentage
+            : 0;
+        rawPct = (prev / existingSum) * targetForExisting;
+      }
+      const rounded = Math.max(0, Number(rawPct.toFixed(PRECISION)));
+      running += rounded;
+      pctById.set(m.id, rounded);
+    });
+  }
+
+  return members.map((m) =>
+    m.isArchived
+      ? { ...m, defaultPercentage: 0 }
+      : { ...m, defaultPercentage: pctById.get(m.id) ?? 0 }
+  );
+}
+
+/**
  * Largest-remainder (Hamilton) distribution in integer units (or cents for small/decimal currencies).
  * Guarantees that:
  * 1) The sum of all split amounts equals totalAmount exactly.

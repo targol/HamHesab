@@ -9,7 +9,6 @@ import {
   Minus,
   PieChart as PieChartIcon,
   Receipt,
-  ShieldCheck,
   TrendingUp,
   Users,
 } from 'lucide-react';
@@ -382,40 +381,35 @@ export const AnalyticsAndRecurringView: React.FC<
   return (
     <div className="space-y-5 w-full min-w-0">
       {/* 1. Total Spend Summary & Month Filter */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 w-full min-w-0 overflow-hidden">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 min-w-0">
-          <div className="min-w-0">
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 truncate">
-              خلاصه مخارج گروه
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-              مجموع هزینه‌ها و سهم اعضا در دوره انتخاب‌شده
-            </p>
-          </div>
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 space-y-3.5 w-full min-w-0 overflow-hidden">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0">
+          <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 truncate">
+            گزارش هزینه‌ها
+          </h2>
 
           <div className="flex items-center gap-1 p-1 bg-stone-100 dark:bg-slate-800 rounded-xl w-full sm:w-auto min-w-0">
             <button
               type="button"
               onClick={() => onChangeMonthFilter('all')}
-              className={`min-h-[36px] flex-1 sm:flex-none px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`min-h-[34px] flex-1 sm:flex-none px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 persianMonthFilter === 'all'
                   ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              کل دوره‌ها
+              همه
             </button>
             <select
               value={persianMonthFilter === 'all' ? '' : persianMonthFilter}
               onChange={(e) => onChangeMonthFilter(e.target.value || 'all')}
               aria-label="فیلتر ماه گزارش"
-              className={`min-h-[36px] flex-1 sm:flex-none px-2.5 py-1 text-xs font-semibold tabular-nums rounded-lg bg-transparent focus:outline-none min-w-0 sm:max-w-[130px] ${
+              className={`min-h-[34px] flex-1 sm:flex-none px-2.5 py-1 text-xs font-semibold tabular-nums rounded-lg bg-transparent focus:outline-none min-w-0 sm:max-w-[120px] ${
                 persianMonthFilter !== 'all'
                   ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-400 shadow-xs'
                   : 'text-slate-600 dark:text-slate-400'
               }`}
             >
-              <option value="">انتخاب ماه...</option>
+              <option value="">ماه...</option>
               {PERSIAN_MONTHS.map((m) => (
                 <option key={m.key} value={m.key}>
                   {formatNumericMonthKey(m.key)}
@@ -427,77 +421,69 @@ export const AnalyticsAndRecurringView: React.FC<
 
         {/* Admin Member Filter Bar */}
         {isGroupAdmin && group.members.length > 1 && (
-          <div className="p-3 rounded-xl bg-teal-50/50 dark:bg-teal-950/20 border border-teal-200/70 dark:border-teal-900/60 space-y-2 min-w-0">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="font-bold text-teal-800 dark:text-teal-300 flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 shrink-0" />
-                <span>فیلتر گزارش بر اساس عضو (ویژه مدیر گروه):</span>
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setSelectedAdminMemberId('all')}
-                className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
-                  effectiveMemberFilter === 'all'
-                    ? 'bg-teal-600 text-white shadow-xs'
-                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-stone-200 dark:border-slate-700'
-                }`}
-              >
-                همه اعضا
-              </button>
-              {group.members.map((m) => {
-                const label = formatMemberDisplayName(m, group.members);
-                const isSelected = effectiveMemberFilter === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setSelectedAdminMemberId(m.id)}
-                    className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
-                      isSelected
-                        ? 'bg-teal-600 text-white shadow-xs'
-                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-stone-200 dark:border-slate-700'
-                    }`}
-                  >
-                    <UserAvatar
-                      name={m.name}
-                      avatarValue={m.avatarColor}
-                      size="xs"
-                    />
-                    <span className="truncate max-w-[110px]">{label}</span>
-                  </button>
-                );
-              })}
-            </div>
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSelectedAdminMemberId('all')}
+              className={`min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
+                effectiveMemberFilter === 'all'
+                  ? 'bg-teal-600 text-white'
+                  : 'bg-stone-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              همه
+            </button>
+            {group.members.map((m) => {
+              const label = formatMemberDisplayName(m, group.members);
+              const isSelected = effectiveMemberFilter === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setSelectedAdminMemberId(m.id)}
+                  className={`min-h-[32px] px-2.5 py-1 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-teal-600 text-white'
+                      : 'bg-stone-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  <UserAvatar
+                    name={m.name}
+                    avatarValue={m.avatarColor}
+                    size="xs"
+                  />
+                  <span className="truncate max-w-[100px]">{label}</span>
+                </button>
+              );
+            })}
           </div>
         )}
 
         {/* 3-Column KPI Strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-stone-100 dark:border-slate-800">
-          <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800/50 min-w-0">
-            <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              مجموع هزینه‌های گروه
+        <div className="grid grid-cols-3 gap-2 sm:gap-3 pt-2 border-t border-stone-100 dark:border-slate-800">
+          <div className="p-3 rounded-xl bg-stone-50 dark:bg-slate-800/50 min-w-0">
+            <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+              کل هزینه
             </div>
-            <div className="text-base sm:text-xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums mt-1 truncate">
+            <div className="text-xs sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 tabular-nums mt-1 truncate">
               {formatCurrency(totalGroupExpenseBase, group.baseCurrency)}
             </div>
           </div>
 
-          <div className="p-3.5 rounded-xl bg-teal-50/70 dark:bg-teal-950/30 min-w-0">
-            <div className="text-xs text-teal-800 dark:text-teal-300 truncate">
+          <div className="p-3 rounded-xl bg-teal-50/70 dark:bg-teal-950/30 min-w-0">
+            <div className="text-[11px] sm:text-xs text-teal-800 dark:text-teal-300 truncate">
               {displayedShareLabel}
             </div>
-            <div className="text-base sm:text-xl font-extrabold text-teal-700 dark:text-teal-400 tabular-nums mt-1 truncate">
+            <div className="text-xs sm:text-lg font-extrabold text-teal-700 dark:text-teal-400 tabular-nums mt-1 truncate">
               {formatCurrency(displayedShareAmount, group.baseCurrency)}
             </div>
           </div>
 
-          <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800/50 min-w-0">
-            <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              {displayedShareRatioLabel}
+          <div className="p-3 rounded-xl bg-stone-50 dark:bg-slate-800/50 min-w-0">
+            <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
+              نسبت سهم
             </div>
-            <div className="text-base sm:text-xl font-extrabold text-slate-900 dark:text-slate-100 tabular-nums mt-1 truncate">
+            <div className="text-xs sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 tabular-nums mt-1 truncate">
               {totalGroupExpenseBase > 0
                 ? `${toPersianDigits(
                     Math.round(
@@ -512,21 +498,16 @@ export const AnalyticsAndRecurringView: React.FC<
 
       {/* 2. Admin-Only Members Breakdown & Transactions List */}
       {isGroupAdmin && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 w-full min-w-0 overflow-hidden">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-stone-100 dark:border-slate-800 pb-3.5 min-w-0">
-            <div className="min-w-0">
-              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-                <Users className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
-                <span className="truncate">
-                  {effectiveMemberFilter === 'all'
-                    ? 'عملکرد و تراکنش‌های تمام اعضای گروه'
-                    : `گزارش و تراکنش‌های ${inspectedMemberName}`}
-                </span>
-              </h3>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                به عنوان مدیر گروه می‌توانید سهم، پرداختی و جزئیات تراکنش‌های هر عضو را بررسی کنید.
-              </p>
-            </div>
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 space-y-3.5 w-full min-w-0 overflow-hidden">
+          <div className="flex items-center justify-between gap-2 border-b border-stone-100 dark:border-slate-800 pb-3 min-w-0">
+            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2 min-w-0">
+              <Users className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+              <span className="truncate">
+                {effectiveMemberFilter === 'all'
+                  ? 'اعضا'
+                  : inspectedMemberName}
+              </span>
+            </h3>
             <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
               {toPersianDigits(adminVisibleTransactions.length)} تراکنش
             </span>
@@ -700,14 +681,14 @@ export const AnalyticsAndRecurringView: React.FC<
       )}
 
       {/* 3. Category Breakdown (Donut Chart + List) */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 w-full min-w-0 overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 space-y-3.5 w-full min-w-0 overflow-hidden">
         <div className="border-b border-stone-100 dark:border-slate-800 pb-3">
-          <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-            <PieChartIcon className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
+          <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <PieChartIcon className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
             <span className="truncate">
               {effectiveMemberFilter === 'all'
-                ? 'تفکیک هزینه‌ها بر اساس دسته‌بندی'
-                : `تفکیک دسته‌بندی سهم ${inspectedMemberName}`}
+                ? 'دسته‌بندی‌ها'
+                : `دسته‌بندی‌های ${inspectedMemberName}`}
             </span>
           </h3>
         </div>
@@ -786,44 +767,27 @@ export const AnalyticsAndRecurringView: React.FC<
         )}
       </div>
 
-      {/* 4. Optional Monthly Trend & Two-Month Comparison (Hidden by default; opt-in for household expenses) */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-5 w-full min-w-0 overflow-hidden">
-        <div
-          className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0 ${
+      {/* 4. Optional Monthly Trend & Two-Month Comparison (Collapsed by default) */}
+      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 space-y-4 w-full min-w-0 overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowMonthlyComparison((prev) => !prev)}
+          className={`w-full flex items-center justify-between gap-2 min-w-0 cursor-pointer ${
             showMonthlyComparison
-              ? 'border-b border-stone-100 dark:border-slate-800 pb-3.5'
+              ? 'border-b border-stone-100 dark:border-slate-800 pb-3'
               : ''
           }`}
         >
-          <div className="min-w-0">
-            <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-              <BarChart3 className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
-              <span className="truncate">مقایسه دو ماه اخیر و روند ماهانه</span>
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-              مناسب برای مخارج ماهانه و هزینه‌های خانه (اختیاری)
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowMonthlyComparison((prev) => !prev)}
-            className={`self-start sm:self-auto min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              showMonthlyComparison
-                ? 'bg-teal-600 text-white hover:bg-teal-700'
-                : 'bg-stone-100 dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-teal-950/40 text-slate-700 dark:text-slate-200 hover:text-teal-700 dark:hover:text-teal-400'
-            }`}
-          >
-            <span>
-              {showMonthlyComparison ? 'بستن نمودار و مقایسه' : 'نمایش نمودار و مقایسه'}
-            </span>
-            {showMonthlyComparison ? (
-              <ChevronUp className="w-4 h-4 shrink-0" />
-            ) : (
-              <ChevronDown className="w-4 h-4 shrink-0" />
-            )}
-          </button>
-        </div>
+          <span className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2 min-w-0">
+            <BarChart3 className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+            <span className="truncate">نمودار و مقایسه ماهانه</span>
+          </span>
+          {showMonthlyComparison ? (
+            <ChevronUp className="w-4 h-4 text-slate-400 shrink-0" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
+          )}
+        </button>
 
         {showMonthlyComparison && (
           <div className="space-y-5 min-w-0">

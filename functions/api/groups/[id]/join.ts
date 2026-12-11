@@ -87,10 +87,56 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
       );
     } else {
       const newId = body.newParticipantId || `m-${Date.now()}`;
+      const existingRows = await env.DB.prepare(
+        `SELECT id, default_percentage FROM participants WHERE group_id = ? AND is_archived = 0`
+      )
+        .bind(groupId)
+        .all<{ id: string; default_percentage: number }>();
+
+      const activeExisting = (existingRows.results || []).filter(
+        (r) => r.id !== newId
+      );
+      const nextCount = activeExisting.length + 1;
+      const PRECISION = 6;
+      const newMemberPct = Number((100 / nextCount).toFixed(PRECISION));
+      const targetForExisting = Math.max(0, 100 - newMemberPct);
+      const existingSum = activeExisting.reduce(
+        (sum, r) =>
+          sum +
+          (typeof r.default_percentage === 'number' &&
+          Number.isFinite(r.default_percentage) &&
+          r.default_percentage > 0
+            ? r.default_percentage
+            : 0),
+        0
+      );
+
+      const db = env.DB;
+      let running = 0;
+      for (const row of activeExisting) {
+        const rawPct =
+          existingSum > 0.0001
+            ? (Math.max(0, row.default_percentage || 0) / existingSum) *
+              targetForExisting
+            : 100 / nextCount;
+        const pct = Number(rawPct.toFixed(PRECISION));
+        running += pct;
+        statements.push(
+          db.prepare(
+            `UPDATE participants SET default_percentage = ? WHERE id = ? AND group_id = ?`
+          ).bind(pct, row.id, groupId)
+        );
+      }
+
+      const finalNewPct = Math.max(
+        0,
+        Number((100 - running).toFixed(PRECISION))
+      );
+
       statements.push(
         env.DB.prepare(
           `INSERT OR REPLACE INTO participants (id, group_id, name, linked_user_id, linked_user_tag, avatar_color, is_admin, is_archived, default_percentage, default_shares, joined_at)
-           VALUES (?, ?, ?, ?, ?, ?, 0, 0, 0, 1, ?)`
+           VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, 1, ?)`
         ).bind(
           newId,
           groupId,
@@ -98,6 +144,7 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
           body.user.userId,
           body.user.tag,
           body.user.avatarColor,
+          finalNewPct,
           joinedAtIso
         )
       );

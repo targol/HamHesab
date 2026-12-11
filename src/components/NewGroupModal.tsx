@@ -200,17 +200,17 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
             />
           </div>
 
-          {/* Direct Add from Previously Known Contacts (No Invite Code Needed) */}
+          {/* Direct Add from Previously Known Contacts */}
           {knownContacts.length > 0 && (
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-xs font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
                   <Users className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-                  <span>افزودن از افراد گروه‌های قبلی (اختیاری)</span>
+                  <span>افراد قبلی</span>
                 </label>
                 {selectedContactIds.length > 0 && (
                   <span className="text-[11px] font-bold text-teal-700 dark:text-teal-400">
-                    {selectedContactIds.length} نفر انتخاب شده
+                    {selectedContactIds.length} نفر
                   </span>
                 )}
               </div>
@@ -237,11 +237,6 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
                       <span className="truncate max-w-[120px]">
                         {contact.name}
                       </span>
-                      {!contact.isLinked && (
-                        <span className="text-[10px] text-slate-400 shrink-0">
-                          (دستی)
-                        </span>
-                      )}
                       {isSelected && (
                         <Check className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
                       )}
@@ -249,16 +244,7 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
                   );
                 })}
               </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                کاربران متصل‌شده بدون نیاز به کد دعوت این گروه را در فهرست خود می‌بینند و اعضای دستی نیز بلافاصله به گروه اضافه می‌شوند.
-              </p>
             </div>
-          )}
-
-          {knownContacts.length === 0 && (
-            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              پس از ساخت گروه، کد و لینک دعوت در تنظیمات گروه در اختیار شماست؛ دوستانتان با وارد کردن کد دعوت، مستقیماً با نام خودشان به گروه اضافه می‌شوند.
-            </p>
           )}
 
           <div className="flex items-center justify-end gap-3 pt-2 border-t border-stone-100 dark:border-slate-800">

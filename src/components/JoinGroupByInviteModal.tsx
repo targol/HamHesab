@@ -154,24 +154,24 @@ export const JoinGroupByInviteModal: React.FC<JoinGroupByInviteModalProps> = ({
         <div className="w-10 h-1.5 bg-stone-300 dark:bg-slate-700 rounded-full mx-auto mt-3 sm:hidden" />
 
         <div className="flex items-center justify-between px-5 py-4 border-b border-stone-100 dark:border-slate-800">
-          <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-            <KeyRound className="w-5 h-5 text-teal-600 dark:text-teal-400" />
-            <span>ورود به گروه با کد یا لینک دعوت</span>
+          <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+            <span>ورود با کد دعوت</span>
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:bg-stone-100 dark:hover:bg-slate-800"
+            className="w-9 h-9 flex items-center justify-center rounded-xl text-slate-500 hover:bg-stone-100 dark:hover:bg-slate-800"
             aria-label="بستن"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-5">
-          <div className="space-y-2">
+        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          <div className="space-y-1.5">
             <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-              کد دعوت (مثلاً H050920-7K3) یا لینک دعوت را وارد کنید
+              کد یا لینک دعوت
             </label>
             <input
               type="text"
@@ -255,13 +255,6 @@ export const JoinGroupByInviteModal: React.FC<JoinGroupByInviteModalProps> = ({
                 </div>
               )}
             </div>
-          )}
-
-          {!matchedGroup && (
-            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              با وارد کردن کد دعوت یا چسباندن لینک دعوت، به صورت خودکار با نام پروفایل خودتان («
-              {currentUser.displayName}») به اعضای گروه اضافه می‌شوید.
-            </p>
           )}
 
           <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-stone-100 dark:border-slate-800">

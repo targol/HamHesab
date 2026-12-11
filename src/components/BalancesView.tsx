@@ -53,16 +53,11 @@ export const BalancesView: React.FC<BalancesViewProps> = ({
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start w-full max-w-full overflow-x-hidden">
       {/* Column 1: Visual Member Balance Bars */}
       <div className="lg:col-span-7 bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 min-w-0 overflow-hidden">
-        <div className="flex items-center justify-between gap-2 border-b border-stone-100 dark:border-slate-800 pb-3.5 min-w-0">
-          <div className="min-w-0">
-            <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-              <Scale className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
-              <span className="truncate">تراز مالی اعضا</span>
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-              پرداختی‌ها منهای سهم مصرفی در ارز پایه ({group.baseCurrency})
-            </p>
-          </div>
+        <div className="flex items-center justify-between gap-2 border-b border-stone-100 dark:border-slate-800 pb-3 min-w-0">
+          <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2 min-w-0">
+            <Scale className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+            <span className="truncate">تراز اعضا</span>
+          </h2>
 
           <button
             type="button"
@@ -167,18 +162,18 @@ export const BalancesView: React.FC<BalancesViewProps> = ({
 
       {/* Column 2: Minimum Transactions Debt Simplification */}
       <div className="lg:col-span-5 bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 min-w-0 overflow-hidden">
-        <div className="border-b border-stone-100 dark:border-slate-800 pb-3.5">
-          <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-            <Wallet className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
-            <span className="truncate">پیشنهاد تسویه (کمترین تراکنش)</span>
+        <div className="border-b border-stone-100 dark:border-slate-800 pb-3">
+          <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+            <Wallet className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+            <span className="truncate">پیشنهاد تسویه</span>
           </h2>
         </div>
 
         {settlements.length === 0 ? (
-          <div className="py-10 text-center space-y-2">
-            <CheckCircle2 className="w-10 h-10 text-emerald-600 dark:text-emerald-400 mx-auto" />
-            <div className="text-sm font-bold text-slate-900 dark:text-slate-100">
-              همه حساب‌های گروه تسویه است!
+          <div className="py-8 text-center space-y-2">
+            <CheckCircle2 className="w-9 h-9 text-emerald-600 dark:text-emerald-400 mx-auto" />
+            <div className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200">
+              تسویه است
             </div>
           </div>
         ) : (
@@ -208,10 +203,10 @@ export const BalancesView: React.FC<BalancesViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onMarkSettlementPaid(s)}
-                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-1 transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
+                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-1 transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Check className="w-3.5 h-3.5" />
-                    <span>ثبت تسویه</span>
+                    <span>تسویه</span>
                   </button>
                 </div>
               </div>

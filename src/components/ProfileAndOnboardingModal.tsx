@@ -4,7 +4,6 @@ import {
   Calendar,
   Check,
   Copy,
-  Fingerprint,
   KeyRound,
   Moon,
   RotateCcw,
@@ -172,16 +171,16 @@ export const ProfileAndOnboardingModal: React.FC<
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-stone-200 dark:border-slate-800">
-          <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+          <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
             {isInitialOnboarding ? (
               <>
                 <UserPlus className="w-5 h-5 text-teal-600 dark:text-teal-400" />
-                <span>خوش آمدید به هم‌حساب</span>
+                <span>هم‌حساب</span>
               </>
             ) : (
               <>
                 <User className="w-5 h-5 text-teal-600 dark:text-teal-400" />
-                <span>پروفایل و تنظیمات برنامه</span>
+                <span>پروفایل</span>
               </>
             )}
           </h2>
@@ -198,19 +197,19 @@ export const ProfileAndOnboardingModal: React.FC<
           )}
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-5">
+        <form onSubmit={handleSubmit} className="p-5 space-y-4">
           {/* Identity Card Preview */}
-          <div className="p-4 rounded-2xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700 flex items-center gap-3.5 min-w-0">
+          <div className="p-3.5 rounded-2xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700 flex items-center gap-3 min-w-0">
             <UserAvatar
               name={displayName.trim() || 'ک'}
               avatarValue={avatarColor}
               size="lg"
               className="shadow-xs"
             />
-            <div className="space-y-1 min-w-0 flex-1">
+            <div className="space-y-0.5 min-w-0 flex-1">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="font-extrabold text-base text-slate-900 dark:text-slate-100 truncate">
-                  {displayName.trim() || 'نام نمایشی شما'}
+                  {displayName.trim() || 'نام شما'}
                 </span>
                 {!isInitialOnboarding && (
                   <span
@@ -221,23 +220,11 @@ export const ProfileAndOnboardingModal: React.FC<
                   </span>
                 )}
               </div>
-              {!isInitialOnboarding && (
-                <>
-                  <div className="flex items-center gap-1 text-[11px] text-slate-400 dark:text-slate-500 min-w-0">
-                    <Fingerprint className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate font-mono" dir="ltr">
-                      {previewId}
-                    </span>
-                  </div>
-                  {currentUser?.createdAt && (
-                    <div className="flex items-center gap-1 text-[11px] text-teal-700 dark:text-teal-400 font-medium pt-0.5">
-                      <Calendar className="w-3 h-3 shrink-0" />
-                      <span>
-                        عضویت: {formatPersianDate(currentUser.createdAt)}
-                      </span>
-                    </div>
-                  )}
-                </>
+              {!isInitialOnboarding && currentUser?.createdAt && (
+                <div className="flex items-center gap-1 text-[11px] text-slate-400">
+                  <Calendar className="w-3 h-3 shrink-0" />
+                  <span>{formatPersianDate(currentUser.createdAt)}</span>
+                </div>
               )}
             </div>
           </div>
@@ -323,26 +310,26 @@ export const ProfileAndOnboardingModal: React.FC<
           </div>
 
           {/* App Settings: Theme Toggle & Browser Notifications */}
-          <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800/50 border border-stone-200 dark:border-slate-700 space-y-3 min-w-0">
+          <div className="p-3 rounded-xl bg-stone-50 dark:bg-slate-800/50 border border-stone-200 dark:border-slate-700 space-y-2.5 min-w-0">
             {onToggleTheme && (
               <div className="flex items-center justify-between gap-3 min-w-0">
                 <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                  حالت نمایش برنامه
+                  پوسته
                 </div>
                 <button
                   type="button"
                   onClick={onToggleTheme}
-                  className="min-h-[36px] px-3 py-1 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0"
+                  className="min-h-[34px] px-3 py-1 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {isDark ? (
                     <>
                       <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                      <span>حالت شب (تیره)</span>
+                      <span>تیره</span>
                     </>
                   ) : (
                     <>
                       <Moon className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                      <span>حالت روز (روشن)</span>
+                      <span>روشن</span>
                     </>
                   )}
                 </button>
@@ -359,19 +346,19 @@ export const ProfileAndOnboardingModal: React.FC<
               <div className="flex items-center gap-2 min-w-0">
                 <Bell className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
                 <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                  اعلان‌های مرورگر
+                  اعلان
                 </div>
               </div>
               <button
                 type="button"
                 onClick={handleToggleBrowserNotifications}
-                className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   browserNotifEnabled
                     ? 'bg-teal-600 text-white'
                     : 'bg-stone-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
                 }`}
               >
-                {browserNotifEnabled ? 'فعال' : 'غیرفعال'}
+                {browserNotifEnabled ? 'فعال' : 'خاموش'}
               </button>
             </div>
             {browserPermStatus && (

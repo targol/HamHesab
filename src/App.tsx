@@ -53,6 +53,7 @@ import {
   canMemberModifyTransaction,
   getTransactionMonthKey,
   isCategoryUsedInGroup,
+  rebalanceMemberPercentages,
   simplifyGroupDebts,
 } from './utils/financeEngine';
 import { TransactionModal } from './components/TransactionModal';
@@ -634,7 +635,10 @@ export default function App() {
         joinedAt: nowIso,
       };
       claimedMemberId = newMember.id;
-      updatedMembers = [...targetGroup.members, newMember];
+      updatedMembers = rebalanceMemberPercentages(
+        [...targetGroup.members, newMember],
+        { newlyAddedIds: [newMember.id] }
+      );
     }
 
     const updatedGroup: Group = {
@@ -1444,24 +1448,24 @@ export default function App() {
              ================================================================== */
           <div className="space-y-5">
             {/* Primary Home Actions: New Group & Join with Invite Code */}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setIsNewGroupModalOpen(true)}
-                  className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 shadow-xs transition-colors"
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 shadow-xs transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  <Plus className="w-4 h-4" />
-                  <span>ساخت گروه جدید</span>
+                  <Plus className="w-4 h-4 shrink-0" />
+                  <span>گروه جدید</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => setIsJoinInviteModalOpen(true)}
-                  className="min-h-[42px] px-4 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-stone-100 dark:hover:bg-slate-800 border border-stone-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors"
+                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-stone-100 dark:hover:bg-slate-800 border border-stone-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
                 >
-                  <KeyRound className="w-4 h-4 text-teal-600 dark:text-teal-400" />
-                  <span>ورود با کد دعوت</span>
+                  <KeyRound className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                  <span>کد دعوت</span>
                 </button>
               </div>
 
@@ -1470,7 +1474,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setGroupScopeTab('active')}
-                    className={`min-h-[32px] px-3 py-1 text-xs font-semibold rounded-lg transition-colors ${
+                    className={`min-h-[32px] px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                       groupScopeTab === 'active'
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                         : 'text-slate-600 dark:text-slate-400'
@@ -1481,7 +1485,7 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => setGroupScopeTab('archived')}
-                    className={`min-h-[32px] px-3 py-1 text-xs font-semibold rounded-lg transition-colors ${
+                    className={`min-h-[32px] px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                       groupScopeTab === 'archived'
                         ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 shadow-xs'
                         : 'text-slate-600 dark:text-slate-400'
@@ -1494,19 +1498,12 @@ export default function App() {
             </div>
 
             {scopedGroups.length === 0 ? (
-              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-8 sm:p-12 text-center space-y-4 my-4">
-                <Users className="w-11 h-11 text-teal-600 dark:text-teal-400 mx-auto" />
-                <div className="space-y-1.5">
-                  <h2 className="text-lg font-extrabold text-slate-900 dark:text-slate-100">
-                    {groupScopeTab === 'archived'
-                      ? 'گروه آرشیوشده‌ای ندارید'
-                      : 'هنوز گروهی ندارید'}
-                  </h2>
-                  <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto leading-relaxed">
-                    {groupScopeTab === 'archived'
-                      ? 'گروه‌هایی که آرشیو می‌کنید در این بخش نگهداری می‌شوند.'
-                      : 'یک گروه جدید برای سفر، دورهمی یا هزینه‌های خانه بسازید، یا با کد دعوت دوستانتان وارد گروه آن‌ها شوید.'}
-                  </p>
+              <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 py-12 px-6 text-center space-y-2.5 my-4">
+                <Users className="w-10 h-10 text-teal-600 dark:text-teal-400 mx-auto opacity-85" />
+                <div className="text-sm font-bold text-slate-800 dark:text-slate-200">
+                  {groupScopeTab === 'archived'
+                    ? 'گروه آرشیوشده‌ای نیست'
+                    : 'هنوز گروهی ندارید'}
                 </div>
               </div>
             ) : (
@@ -1565,17 +1562,17 @@ export default function App() {
           <>
             {/* Read-Only Archived Notice */}
             {currentGroup.isArchived && (
-              <div className="p-3.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex items-center justify-between gap-3">
+              <div className="px-3.5 py-2.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs text-amber-900 dark:text-amber-300 font-semibold min-w-0">
                   <Archive className="w-4 h-4 shrink-0" />
-                  <span className="truncate">این گروه آرشیوشده (فقط‌خواندنی) است.</span>
+                  <span className="truncate">آرشیو (فقط‌خواندنی)</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => handleToggleArchiveGroup(currentGroup)}
-                  className="w-9 h-9 rounded-xl bg-amber-600 hover:bg-amber-700 text-white flex items-center justify-center shrink-0 transition-colors"
-                  aria-label="خروج از آرشیو و فعال‌سازی مجدد"
-                  title="خروج از آرشیو و فعال‌سازی مجدد"
+                  className="w-9 h-9 rounded-xl bg-amber-600 hover:bg-amber-700 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                  aria-label="خروج از آرشیو"
+                  title="خروج از آرشیو"
                 >
                   <ArchiveRestore className="w-4 h-4" />
                 </button>
@@ -1589,7 +1586,7 @@ export default function App() {
                 <div className="grid grid-cols-3 gap-2 sm:gap-4 min-w-0">
                   <div className="bg-white dark:bg-slate-900 p-3 sm:p-4 rounded-2xl border border-stone-200 dark:border-slate-800 min-w-0">
                     <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
-                      کل هزینه‌های گروه
+                      کل هزینه
                     </div>
                     <div className="text-xs sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 tabular-nums mt-1 truncate">
                       {formatCurrency(
@@ -1703,13 +1700,8 @@ export default function App() {
 
                   {/* Transactions List */}
                   {filteredTransactions.length === 0 ? (
-                    <div className="py-12 text-center space-y-2">
-                      <div className="text-sm font-semibold text-slate-700 dark:text-slate-300">
-                        تراکنشی یافت نشد
-                      </div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        برای ثبت هزینه یا تسویه جدید، دکمه شناور + در پایین صفحه را بزنید.
-                      </p>
+                    <div className="py-10 text-center text-xs font-semibold text-slate-400 dark:text-slate-500">
+                      تراکنشی ثبت نشده
                     </div>
                   ) : (
                     <div className="divide-y divide-stone-100 dark:divide-slate-800">
