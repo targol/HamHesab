@@ -104,6 +104,7 @@ export interface CloudSyncResult<T = unknown> {
 
 export interface IStorageService {
   isCloudflareD1Connected(): boolean;
+  loadLocalDatabaseSync(): AppDatabase;
   loadDatabase(): Promise<AppDatabase>;
   saveDatabase(db: AppDatabase): Promise<void>;
   syncUserProfile(user: UserProfile): Promise<CloudSyncResult>;
@@ -178,6 +179,10 @@ class SmartCloudflareD1StorageService implements IStorageService {
     return this.d1Available;
   }
 
+  loadLocalDatabaseSync(): AppDatabase {
+    return this.getLocalDb();
+  }
+
   private getLocalDb(): AppDatabase {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -211,9 +216,12 @@ class SmartCloudflareD1StorageService implements IStorageService {
     url: string,
     init?: RequestInit
   ): Promise<CloudSyncResult<T>> {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
     try {
       const res = await fetch(url, {
         ...init,
+        signal: init?.signal || controller.signal,
         headers: {
           'Content-Type': 'application/json',
           ...(init?.headers || {}),
@@ -246,6 +254,8 @@ class SmartCloudflareD1StorageService implements IStorageService {
     } catch {
       this.d1Available = false;
       return { ok: true, mode: 'local', data: null };
+    } finally {
+      clearTimeout(timeoutId);
     }
   }
 

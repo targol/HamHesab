@@ -2,8 +2,8 @@
  * HamHesab Application Versioning & Schema Migration Metadata
  * Synced with package.json and Google Play TWA (Trusted Web Activity) configuration.
  */
-export const APP_VERSION_NAME = '1.3.1';
-export const APP_VERSION_CODE = 6;
+export const APP_VERSION_NAME = '1.3.2';
+export const APP_VERSION_CODE = 7;
 export const STORAGE_SCHEMA_VERSION = 2;
 
 export function toPersianVersionText(

@@ -104,7 +104,9 @@ export default function App() {
     pingActiveDeviceOnce();
   }, []);
 
-  const [db, setDb] = useState<AppDatabase | null>(null);
+  const [db, setDb] = useState<AppDatabase | null>(() =>
+    storageService.loadLocalDatabaseSync()
+  );
   const [activeTab, setActiveTab] = useState<ActiveTab>('transactions');
   const [groupScopeTab, setGroupScopeTab] = useState<'active' | 'archived'>(
     'active'
