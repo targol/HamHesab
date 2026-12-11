@@ -36,6 +36,7 @@ import {
   CurrencyCode,
   CustomCategory,
   Group,
+  KnownContact,
   Member,
   PermissionMode,
   RecurringExpenseTemplate,
@@ -44,7 +45,6 @@ import {
 } from '../types';
 import {
   CATEGORY_COLOR_OPTIONS,
-  CATEGORY_ICON_OPTIONS,
   formatActorNameInGroup,
   formatCurrency,
   formatMemberDisplayName,
@@ -60,6 +60,7 @@ import {
 } from '../utils/formatters';
 import {
   canMemberModifyTransaction,
+  distributeHighPrecisionPercentages,
   doesMemberHaveTransactions,
   isCategoryUsedInGroup,
 } from '../utils/financeEngine';
@@ -68,6 +69,7 @@ import { CurrencySelect } from './CurrencySelect';
 interface MembersAndSettingsViewProps {
   group: Group;
   currentUser: UserProfile;
+  knownContacts: KnownContact[];
   transactions: Transaction[];
   recurringTemplates: RecurringExpenseTemplate[];
   activityLogs: ActivityLogItem[];
@@ -97,6 +99,7 @@ interface MembersAndSettingsViewProps {
 export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
   group,
   currentUser,
+  knownContacts,
   transactions,
   recurringTemplates,
   activityLogs,
@@ -147,19 +150,24 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
     'history'
   );
 
-  // Category Manager state ("مدیریت دسته‌بندی‌ها")
+  // Category Manager state ("مدیریت دسته‌بندی‌ها") — single-step name input
   const groupCategories = useMemo(() => getGroupCategories(group), [group]);
   const [editingCategoryId, setEditingCategoryId] = useState<string | null>(
     null
   );
   const [catNameFa, setCatNameFa] = useState('');
-  const [catColorHex, setCatColorHex] = useState(
-    CATEGORY_COLOR_OPTIONS[0].hex
-  );
-  const [catIconName, setCatIconName] = useState(
-    CATEGORY_ICON_OPTIONS[0].icon
-  );
   const [categoryError, setCategoryError] = useState<string | null>(null);
+
+  // Previously known linked contacts not yet present in this group
+  const availableKnownContacts = useMemo(() => {
+    const existingLinkedIds = new Set(
+      group.members.map((m) => m.linkedUserId).filter(Boolean) as string[]
+    );
+    return knownContacts.filter(
+      (c) =>
+        c.userId !== currentUser.userId && !existingLinkedIds.has(c.userId)
+    );
+  }, [knownContacts, group.members, currentUser.userId]);
 
   // Permanent Delete Group Confirmation Modal State
   const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState(false);
@@ -241,21 +249,17 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
     );
   };
 
-  // Category CRUD Handlers
+  // Category CRUD Handlers (one-step: category name only)
   const handleStartEditCategory = (cat: CustomCategory) => {
     setCategoryError(null);
     setEditingCategoryId(cat.id);
     setCatNameFa(cat.nameFa);
-    setCatColorHex(cat.colorHex);
-    setCatIconName(cat.iconName);
   };
 
   const handleCancelEditCategory = () => {
     setCategoryError(null);
     setEditingCategoryId(null);
     setCatNameFa('');
-    setCatColorHex(CATEGORY_COLOR_OPTIONS[0].hex);
-    setCatIconName(CATEGORY_ICON_OPTIONS[0].icon);
   };
 
   const handleSubmitCategoryForm = async (e: React.FormEvent) => {
@@ -263,7 +267,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
     setCategoryError(null);
     const trimmed = catNameFa.trim();
     if (!trimmed) {
-      setCategoryError('لطفاً نام فارسی دسته‌بندی را وارد کنید.');
+      setCategoryError('لطفاً نام دسته‌بندی را وارد کنید.');
       return;
     }
 
@@ -281,8 +285,8 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
         id: editingCategoryId,
         groupId: group.id,
         nameFa: trimmed,
-        colorHex: catColorHex,
-        iconName: catIconName,
+        colorHex: existing?.colorHex || CATEGORY_COLOR_OPTIONS[0].hex,
+        iconName: existing?.iconName || '🏷️',
         isDefault: existing?.isDefault,
         createdAt: existing?.createdAt || new Date().toISOString(),
       };
@@ -294,15 +298,19 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
       handleCancelEditCategory();
       showNotice(
         'success',
-        `دسته‌بندی «${trimmed}» ویرایش شد و در تمام تراکنش‌ها، نمودارها و خروجی اکسل اعمال گردید.`
+        `دسته‌بندی «${trimmed}» ویرایش شد و در تمام تراکنش‌ها و گزارش‌ها اعمال گردید.`
       );
     } else {
+      const autoColor =
+        CATEGORY_COLOR_OPTIONS[
+          groupCategories.length % CATEGORY_COLOR_OPTIONS.length
+        ]?.hex || '#0d9488';
       const newCat: CustomCategory = {
         id: `cat-${Date.now()}`,
         groupId: group.id,
         nameFa: trimmed,
-        colorHex: catColorHex,
-        iconName: catIconName,
+        colorHex: autoColor,
+        iconName: '🏷️',
         isDefault: false,
         createdAt: new Date().toISOString(),
       };
@@ -348,6 +356,50 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
     showNotice('success', `دسته‌بندی «${cat.nameFa}» حذف شد.`);
   };
 
+  const rebalanceActivePercentages = (members: Member[]): Member[] => {
+    const activeCount = members.filter((m) => !m.isArchived).length;
+    const pcts = distributeHighPrecisionPercentages(Math.max(1, activeCount));
+    let activeIdx = 0;
+    return members.map((m) => {
+      if (m.isArchived) return m;
+      const pct = pcts[activeIdx] ?? 0;
+      activeIdx++;
+      return { ...m, defaultPercentage: pct };
+    });
+  };
+
+  const handleAddKnownContactMember = (contact: KnownContact) => {
+    if (group.isArchived) return;
+    if (group.members.some((m) => m.linkedUserId === contact.userId)) return;
+
+    const nowIso = new Date().toISOString();
+    const newMember: Member = {
+      id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      name: contact.name,
+      linkedUserId: contact.userId,
+      linkedUserTag: contact.tag,
+      avatarColor: contact.avatarColor,
+      isAdmin: false,
+      defaultPercentage: 0,
+      defaultShares: 1,
+      joinedAt: nowIso,
+    };
+
+    const nextMembers = rebalanceActivePercentages([
+      ...group.members,
+      newMember,
+    ]);
+
+    onUpdateGroup(
+      { ...group, members: nextMembers },
+      `«${contact.name}» را مستقیماً از فهرست افراد قبلی به گروه اضافه کرد.`
+    );
+    showNotice(
+      'success',
+      `«${contact.name}» به گروه اضافه شد و بدون نیاز به کد دعوت این گروه را در فهرست خود می‌بیند.`
+    );
+  };
+
   const handleAddManualMember = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMemberName.trim() || group.isArchived) return;
@@ -363,23 +415,10 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
       defaultShares: parsedShares,
     };
 
-    const nextActiveCount =
-      group.members.filter((m) => !m.isArchived).length + 1;
-    const equalPct = Number((100 / Math.max(1, nextActiveCount)).toFixed(2));
-    let runningPct = 0;
-    const activeAddedIndex = nextActiveCount - 1;
-    let activeIdx = 0;
-
-    const nextMembers = [...group.members, newMember].map((m) => {
-      if (m.isArchived) return m;
-      const isLastActive = activeIdx === activeAddedIndex;
-      const pct = isLastActive
-        ? Number((100 - runningPct).toFixed(2))
-        : equalPct;
-      runningPct += pct;
-      activeIdx++;
-      return { ...m, defaultPercentage: pct };
-    });
+    const nextMembers = rebalanceActivePercentages([
+      ...group.members,
+      newMember,
+    ]);
 
     onUpdateGroup(
       { ...group, members: nextMembers },
@@ -508,9 +547,9 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
       return;
     }
 
-    const clampedPct = Math.max(0, Math.min(100, Number(parsed.toFixed(2))));
+    const clampedPct = Math.max(0, Math.min(100, Number(parsed.toFixed(6))));
     const otherPct = otherMember
-      ? Math.max(0, Math.min(100, Number((100 - clampedPct).toFixed(2))))
+      ? Math.max(0, Math.min(100, Number((100 - clampedPct).toFixed(6))))
       : undefined;
 
     setPercentageDrafts((prev) => {
@@ -810,6 +849,42 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
               )}
             </div>
 
+            {/* Direct Add from Previously Met Contacts (No Invite Code Needed) */}
+            {!group.isArchived && availableKnownContacts.length > 0 && (
+              <div className="p-3.5 rounded-xl bg-teal-50/50 dark:bg-teal-950/20 border border-teal-200/70 dark:border-teal-900/60 space-y-2.5 min-w-0">
+                <div className="text-xs font-bold text-teal-900 dark:text-teal-300 flex items-center gap-1.5">
+                  <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                  <span>افزودن مستقیم از افراد گروه‌های قبلی</span>
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                  با انتخاب هر نفر، بدون نیاز به ارسال کد دعوت، این گروه مستقیماً در فهرست او نمایش داده می‌شود:
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {availableKnownContacts.map((contact) => (
+                    <button
+                      key={contact.userId}
+                      type="button"
+                      onClick={() => handleAddKnownContactMember(contact)}
+                      className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-teal-600 hover:text-white dark:hover:bg-teal-600 border border-stone-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-2 transition-colors cursor-pointer"
+                    >
+                      <span
+                        className="w-5 h-5 rounded-full flex items-center justify-center text-white text-[10px] font-extrabold shrink-0"
+                        style={{
+                          backgroundColor: contact.avatarColor || '#0d9488',
+                        }}
+                      >
+                        {(contact.name || 'ک')[0]}
+                      </span>
+                      <span className="truncate max-w-[130px]">
+                        {contact.name}
+                      </span>
+                      <Plus className="w-3.5 h-3.5 shrink-0 opacity-75" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Optional secondary form for offline members who don't use the app */}
             {showManualMemberForm && !group.isArchived && (
               <form
@@ -1035,7 +1110,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                                                 1,
                                                 activeGroupMembers.length
                                               )
-                                            ).toFixed(2)
+                                            ).toFixed(6)
                                           )
                                     )
                               }
@@ -1053,7 +1128,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                                 })
                               }
                               aria-label={`درصد پیش‌فرض ${displayLabel}`}
-                              className="w-14 min-w-0 text-xs sm:text-sm font-bold tabular-nums text-center bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 rounded-lg py-1 text-teal-700 dark:text-teal-400 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                              className="w-20 min-w-0 text-xs font-bold tabular-nums text-center bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 rounded-lg py-1 px-1 text-teal-700 dark:text-teal-400 focus:outline-none focus:ring-2 focus:ring-teal-500"
                             />
                             <span className="text-[11px] text-slate-400 shrink-0">
                               ٪
@@ -1095,74 +1170,38 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
           {!group.isArchived && (
             <form
               onSubmit={handleSubmitCategoryForm}
-              className="p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700 space-y-3 min-w-0"
+              className="p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700 space-y-2.5 min-w-0"
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                  {editingCategoryId
-                    ? 'ویرایش دسته‌بندی انتخاب‌شده'
-                    : 'افزودن دسته‌بندی جدید'}
-                </span>
-                {editingCategoryId && (
+              {editingCategoryId && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                    ویرایش نام دسته‌بندی
+                  </span>
                   <button
                     type="button"
                     onClick={handleCancelEditCategory}
-                    className="text-xs text-slate-500 hover:text-slate-800 shrink-0"
+                    className="text-xs text-slate-500 hover:text-slate-800 shrink-0 cursor-pointer"
                   >
                     انصراف
                   </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-center min-w-0">
-                <div className="col-span-2 sm:col-span-5 min-w-0">
-                  <input
-                    type="text"
-                    value={catNameFa}
-                    onChange={(e) => setCatNameFa(e.target.value)}
-                    placeholder="نام دسته‌بندی (مثلاً: کافه، دارو...)"
-                    className="w-full min-w-0 min-h-[42px] px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs sm:text-sm"
-                  />
                 </div>
+              )}
 
-                <div className="col-span-1 sm:col-span-3 min-w-0">
-                  <select
-                    value={catIconName}
-                    onChange={(e) => setCatIconName(e.target.value)}
-                    aria-label="نماد دسته‌بندی"
-                    className="w-full min-w-0 max-w-full min-h-[42px] px-2.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs"
-                  >
-                    {CATEGORY_ICON_OPTIONS.map((item) => (
-                      <option key={item.icon} value={item.icon}>
-                        {item.icon} {item.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="col-span-1 sm:col-span-2 min-w-0">
-                  <select
-                    value={catColorHex}
-                    onChange={(e) => setCatColorHex(e.target.value)}
-                    aria-label="رنگ دسته‌بندی"
-                    className="w-full min-w-0 max-w-full min-h-[42px] px-2.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs font-semibold"
-                  >
-                    {CATEGORY_COLOR_OPTIONS.map((c) => (
-                      <option key={c.hex} value={c.hex}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="col-span-2 sm:col-span-2">
-                  <button
-                    type="submit"
-                    className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1 cursor-pointer"
-                  >
-                    <span>{editingCategoryId ? 'ذخیره' : 'ثبت'}</span>
-                  </button>
-                </div>
+              <div className="flex items-center gap-2 min-w-0">
+                <input
+                  type="text"
+                  value={catNameFa}
+                  onChange={(e) => setCatNameFa(e.target.value)}
+                  placeholder="نام دسته‌بندی جدید (مثلاً: کافه، دارو...)"
+                  className="flex-1 min-w-0 min-h-[42px] px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs sm:text-sm"
+                />
+                <button
+                  type="submit"
+                  className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1 shrink-0 cursor-pointer"
+                >
+                  {!editingCategoryId && <Plus className="w-4 h-4 shrink-0" />}
+                  <span>{editingCategoryId ? 'ذخیره' : 'افزودن'}</span>
+                </button>
               </div>
             </form>
           )}

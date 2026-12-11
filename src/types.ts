@@ -61,6 +61,13 @@ export interface Member {
   joinedAt?: string;          // Automatic timestamp when member joined/claimed slot in group
 }
 
+export interface KnownContact {
+  userId: string;
+  name: string;
+  tag?: string;
+  avatarColor?: string;
+}
+
 export interface PayerEntry {
   memberId: string;
   amount: number; // In the transaction's original currency

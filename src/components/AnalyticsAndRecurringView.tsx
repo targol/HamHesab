@@ -183,6 +183,9 @@ export const AnalyticsAndRecurringView: React.FC<
         if (tx.type === 'expense') {
           totalPaidBase += paidBase;
           totalShareBase += shareBase;
+        } else if (tx.type === 'transfer') {
+          totalPaidBase += paidBase;
+          totalPaidBase -= shareBase;
         }
       }
 
@@ -635,11 +638,9 @@ export const AnalyticsAndRecurringView: React.FC<
                       <div className="flex items-start gap-2.5 min-w-0 flex-1">
                         <div
                           className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                            tx.type === 'expense'
-                              ? 'bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400'
-                              : tx.type === 'transfer'
+                            tx.type === 'transfer'
                               ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-400'
-                              : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400'
+                              : 'bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400'
                           }`}
                         >
                           {tx.type === 'transfer' ? (

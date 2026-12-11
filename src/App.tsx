@@ -16,7 +16,6 @@ import {
   Search,
   Settings,
   Trash2,
-  TrendingUp,
   Users,
 } from 'lucide-react';
 import {
@@ -27,6 +26,7 @@ import {
   CategoryId,
   CustomCategory,
   Group,
+  KnownContact,
   Member,
   SuggestedSettlement,
   Transaction,
@@ -234,6 +234,40 @@ export default function App() {
           g.members[0];
         return mySlot ? { ...g, activeMemberId: mySlot.id } : g;
       });
+  }, [db, currentUser]);
+
+  // Unique previously known linked users across all of the user's groups so they can be added directly without invite codes
+  const knownContacts: KnownContact[] = useMemo(() => {
+    if (!db || !currentUser) return [];
+    const map = new Map<string, KnownContact>();
+
+    for (const g of db.groups) {
+      for (const m of g.members) {
+        if (!m.linkedUserId || m.linkedUserId === currentUser.userId) continue;
+        if (!map.has(m.linkedUserId)) {
+          map.set(m.linkedUserId, {
+            userId: m.linkedUserId,
+            name: m.name,
+            tag: m.linkedUserTag,
+            avatarColor: m.avatarColor,
+          });
+        }
+      }
+    }
+
+    for (const u of db.users) {
+      if (!u.userId || u.userId === currentUser.userId) continue;
+      if (!map.has(u.userId)) {
+        map.set(u.userId, {
+          userId: u.userId,
+          name: u.displayName,
+          tag: u.tag,
+          avatarColor: u.avatarColor,
+        });
+      }
+    }
+
+    return Array.from(map.values());
   }, [db, currentUser]);
 
   const activeUserGroups = useMemo(
@@ -458,11 +492,31 @@ export default function App() {
     setActiveTab('transactions');
     setIsNewGroupModalOpen(false);
 
+    const addedKnownNotifs: AppNotification[] = newGroup.members
+      .filter(
+        (m) => m.linkedUserId && m.linkedUserId !== currentUser.userId
+      )
+      .map((m) => ({
+        id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+        recipientUserId: m.linkedUserId!,
+        groupId: newGroup.id,
+        groupName: newGroup.name,
+        actorUserId: currentUser.userId,
+        actorName: currentUser.displayName,
+        actorTag: currentUser.tag,
+        eventType: 'member_joined' as const,
+        title: `افزوده شدن به گروه «${newGroup.name}»`,
+        message: `${currentUser.displayName} شما را به گروه «${newGroup.name}» اضافه کرد.`,
+        isRead: false,
+        createdAt: new Date().toISOString(),
+      }));
+
     const nextDb: AppDatabase = {
       ...db,
       groups: [newGroup, ...db.groups.filter((g) => g.id !== newGroup.id)],
       selectedGroupId: newGroup.id,
       activityLogs: [log, ...db.activityLogs],
+      notifications: [...addedKnownNotifs, ...(db.notifications || [])],
     };
     await persistDb(nextDb);
 
@@ -471,6 +525,14 @@ export default function App() {
       currentUser,
       log
     );
+
+    if (cloudRes.ok && addedKnownNotifs.length > 0) {
+      await storageService.updateGroupInCloud(
+        newGroup,
+        undefined,
+        addedKnownNotifs
+      );
+    }
 
     if (!cloudRes.ok && cloudRes.error) {
       showToast(`${cloudRes.error} (گروه در حافظه دستگاه ذخیره شد)`, true);
@@ -802,11 +864,7 @@ export default function App() {
         actionType,
         newTx.title,
         `${
-          newTx.type === 'expense'
-            ? 'هزینه جدید'
-            : newTx.type === 'transfer'
-            ? 'انتقال وجه تسویه'
-            : 'درآمد مشترک'
+          newTx.type === 'transfer' ? 'انتقال وجه تسویه' : 'هزینه جدید'
         } به مبلغ ${formatCurrency(newTx.amount, newTx.currency)} ثبت کرد.`,
         { newAmountBase: newTx.baseAmount }
       );
@@ -817,17 +875,11 @@ export default function App() {
           allUsers: db.users,
           actor: currentUser,
           eventType:
-            newTx.type === 'expense'
-              ? 'expense_added'
-              : newTx.type === 'transfer'
-              ? 'settlement_added'
-              : 'income_added',
+            newTx.type === 'transfer' ? 'settlement_added' : 'expense_added',
           title:
-            newTx.type === 'expense'
-              ? `ثبت هزینه جدید در «${currentGroup.name}»`
-              : newTx.type === 'transfer'
+            newTx.type === 'transfer'
               ? `ثبت تسویه حساب در «${currentGroup.name}»`
-              : `ثبت درآمد مشترک در «${currentGroup.name}»`,
+              : `ثبت هزینه جدید در «${currentGroup.name}»`,
           message: `${currentUser.displayName} مورد «${
             newTx.title
           }» (${formatCurrency(newTx.amount, newTx.currency)}) را ثبت کرد.`,
@@ -1239,11 +1291,11 @@ export default function App() {
         })
         .join(' + ');
       const typeFa =
-        tx.type === 'expense'
-          ? 'هزینه'
-          : tx.type === 'transfer'
+        tx.type === 'transfer'
           ? 'تسویه/انتقال'
-          : 'درآمد مشترک';
+          : tx.type === 'expense'
+          ? 'هزینه'
+          : 'بازگشت وجه';
       const catFa = getCategoryMeta(tx.category, currentGroup).nameFa;
       return [
         `"${tx.title.replace(/"/g, '""')}"`,
@@ -1576,7 +1628,6 @@ export default function App() {
                             { id: 'all', label: 'همه' },
                             { id: 'expense', label: 'هزینه' },
                             { id: 'transfer', label: 'تسویه' },
-                            { id: 'income', label: 'درآمد' },
                           ] as {
                             id: 'all' | TransactionType;
                             label: string;
@@ -1667,19 +1718,15 @@ export default function App() {
                             <div className="flex items-start gap-2.5 sm:gap-3 min-w-0 flex-1">
                               <div
                                 className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                                  tx.type === 'expense'
-                                    ? 'bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400'
-                                    : tx.type === 'transfer'
+                                  tx.type === 'transfer'
                                     ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-400'
-                                    : 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-400'
+                                    : 'bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400'
                                 }`}
                               >
-                                {tx.type === 'expense' ? (
-                                  <Receipt className="w-4 h-4 sm:w-5 sm:h-5" />
-                                ) : tx.type === 'transfer' ? (
+                                {tx.type === 'transfer' ? (
                                   <ArrowLeftRight className="w-4 h-4 sm:w-5 sm:h-5" />
                                 ) : (
-                                  <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5" />
+                                  <Receipt className="w-4 h-4 sm:w-5 sm:h-5" />
                                 )}
                               </div>
 
@@ -1863,6 +1910,7 @@ export default function App() {
               <MembersAndSettingsView
                 group={currentGroup}
                 currentUser={currentUser}
+                knownContacts={knownContacts}
                 transactions={db.transactions}
                 recurringTemplates={groupRecurringTemplates}
                 activityLogs={groupActivityLogs}
@@ -1870,6 +1918,35 @@ export default function App() {
                 onRestoreTransaction={handleRestoreTransaction}
                 onPermanentDeleteTransaction={handlePermanentDeleteTransaction}
                 onUpdateGroup={async (updatedGroup, logDesc) => {
+                  const prevLinkedIds = new Set(
+                    currentGroup.members
+                      .map((m) => m.linkedUserId)
+                      .filter(Boolean) as string[]
+                  );
+                  const newlyAddedLinkedMembers = updatedGroup.members.filter(
+                    (m) =>
+                      m.linkedUserId &&
+                      m.linkedUserId !== currentUser.userId &&
+                      !prevLinkedIds.has(m.linkedUserId)
+                  );
+                  const addedMemberNotifs: AppNotification[] =
+                    newlyAddedLinkedMembers.map((m) => ({
+                      id: `notif-${Date.now()}-${Math.random()
+                        .toString(36)
+                        .slice(2, 7)}`,
+                      recipientUserId: m.linkedUserId!,
+                      groupId: updatedGroup.id,
+                      groupName: updatedGroup.name,
+                      actorUserId: currentUser.userId,
+                      actorName: currentUser.displayName,
+                      actorTag: currentUser.tag,
+                      eventType: 'member_joined' as const,
+                      title: `افزوده شدن به گروه «${updatedGroup.name}»`,
+                      message: `${currentUser.displayName} شما را به گروه «${updatedGroup.name}» اضافه کرد.`,
+                      isRead: false,
+                      createdAt: new Date().toISOString(),
+                    }));
+
                   const nextGroups = db.groups.map((g) =>
                     g.id === updatedGroup.id ? updatedGroup : g
                   );
@@ -1888,10 +1965,15 @@ export default function App() {
                     ...db,
                     groups: nextGroups,
                     activityLogs: nextLogs,
+                    notifications: [
+                      ...addedMemberNotifs,
+                      ...(db.notifications || []),
+                    ],
                   });
                   await storageService.updateGroupInCloud(
                     updatedGroup,
-                    logObj
+                    logObj,
+                    addedMemberNotifs.length > 0 ? addedMemberNotifs : undefined
                   );
                 }}
                 onSaveCategory={handleSaveCategory}
@@ -1983,6 +2065,7 @@ export default function App() {
             isOpen={isNewGroupModalOpen}
             onClose={() => setIsNewGroupModalOpen(false)}
             currentUser={currentUser}
+            knownContacts={knownContacts}
             onCreateGroup={handleCreateNewGroup}
           />
 

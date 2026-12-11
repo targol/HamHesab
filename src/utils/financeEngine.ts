@@ -91,6 +91,7 @@ export function calculateGroupBalances(
         const entry = balanceMap.get(sender.memberId);
         if (entry) {
           const sentBase = sender.amount * rate;
+          entry.totalPaidBase += sentBase;
           entry.netBalanceBase += sentBase;
         }
       }
@@ -98,6 +99,7 @@ export function calculateGroupBalances(
         const entry = balanceMap.get(receiver.memberId);
         if (entry) {
           const receivedBase = receiver.amount * rate;
+          entry.totalPaidBase -= receivedBase;
           entry.netBalanceBase -= receivedBase;
         }
       }
@@ -214,6 +216,78 @@ export function simplifyGroupDebts(balances: MemberBalance[]): SuggestedSettleme
 }
 
 /**
+ * High-precision percentage distribution (6 decimal places, e.g., 33.333333 / 33.333333 / 33.333334)
+ * so repeating fractions like 100/3 do not create large discrepancies on big amounts.
+ */
+export function distributeHighPrecisionPercentages(count: number): number[] {
+  if (count <= 0) return [];
+  const PRECISION = 6;
+  const basePct = Number((100 / count).toFixed(PRECISION));
+  let running = 0;
+  return Array.from({ length: count }, (_, idx) => {
+    if (idx === count - 1) {
+      return Number((100 - running).toFixed(PRECISION));
+    }
+    running += basePct;
+    return basePct;
+  });
+}
+
+/**
+ * Largest-remainder (Hamilton) distribution in integer units (or cents for small/decimal currencies).
+ * Guarantees that:
+ * 1) The sum of all split amounts equals totalAmount exactly.
+ * 2) Equal weights differ by at most 1 smallest unit (1 Toman or 0.01 USD), even on very large amounts.
+ */
+function distributeByWeights(
+  totalAmount: number,
+  weights: number[],
+  isIntegerCurrency: boolean
+): number[] {
+  const count = weights.length;
+  if (count === 0) return [];
+
+  const scale = isIntegerCurrency ? 1 : 100;
+  const totalUnits = Math.round(totalAmount * scale);
+  const totalWeight = weights.reduce((acc, w) => acc + Math.max(0, w), 0);
+
+  if (totalWeight <= 0) {
+    return weights.map(() => 0);
+  }
+
+  const rawItems = weights.map((w, idx) => {
+    const safeW = Math.max(0, w);
+    const exactUnits = (totalUnits * safeW) / totalWeight;
+    const floorUnits = Math.floor(exactUnits);
+    return {
+      idx,
+      floorUnits,
+      fraction: exactUnits - floorUnits,
+    };
+  });
+
+  const floorSum = rawItems.reduce((acc, item) => acc + item.floorUnits, 0);
+  let remainder = totalUnits - floorSum;
+
+  const sortedByFraction = [...rawItems].sort((a, b) => {
+    if (b.fraction !== a.fraction) return b.fraction - a.fraction;
+    return a.idx - b.idx;
+  });
+
+  const finalUnits = rawItems.map((item) => item.floorUnits);
+  let cursor = 0;
+  while (remainder > 0 && cursor < sortedByFraction.length) {
+    finalUnits[sortedByFraction[cursor].idx] += 1;
+    remainder -= 1;
+    cursor += 1;
+  }
+
+  return finalUnits.map((u) =>
+    isIntegerCurrency ? u : Number((u / scale).toFixed(2))
+  );
+}
+
+/**
  * Compute split amounts for selected members based on SplitMethod
  */
 export function computeSplitsForAmount(
@@ -247,19 +321,12 @@ export function computeSplitsForAmount(
     isIntegerCurrency ? Math.round(val) : Number(val.toFixed(2));
 
   if (method === 'equal') {
-    const count = selectedMemberIds.length;
-    const rawEach = totalAmount / count;
-    const baseEach = roundUnit(rawEach);
-    const splits: SplitEntry[] = selectedMemberIds.map((id, idx) => {
-      if (idx === count - 1) {
-        const prevSum = baseEach * (count - 1);
-        return {
-          memberId: id,
-          amount: roundUnit(totalAmount - prevSum),
-        };
-      }
-      return { memberId: id, amount: baseEach };
-    });
+    const weights = selectedMemberIds.map(() => 1);
+    const amounts = distributeByWeights(totalAmount, weights, isIntegerCurrency);
+    const splits: SplitEntry[] = selectedMemberIds.map((id, idx) => ({
+      memberId: id,
+      amount: amounts[idx],
+    }));
     return { splits, isValid: true };
   }
 
@@ -287,43 +354,40 @@ export function computeSplitsForAmount(
   }
 
   if (method === 'percentage') {
-    let totalPercent = 0;
-    for (const id of selectedMemberIds) {
-      totalPercent += Number(customValues[id] || 0);
-    }
+    const pctList = selectedMemberIds.map((id) =>
+      Math.max(0, Number(customValues[id] || 0))
+    );
+    const totalPercent = pctList.reduce((acc, v) => acc + v, 0);
+
     if (Math.abs(totalPercent - 100) > 0.1) {
       return {
-        splits: selectedMemberIds.map((id) => ({
+        splits: selectedMemberIds.map((id, idx) => ({
           memberId: id,
-          percentage: Number(customValues[id] || 0),
-          amount: roundUnit((totalAmount * Number(customValues[id] || 0)) / 100),
+          percentage: pctList[idx],
+          amount: roundUnit((totalAmount * pctList[idx]) / 100),
         })),
         isValid: false,
-        errorMessage: `مجموع درصدها باید دقیقاً ۱۰۰٪ باشد (مجموع فعلی: ${totalPercent}٪).`,
+        errorMessage: `مجموع درصدها باید دقیقاً ۱۰۰٪ باشد (مجموع فعلی: ${Number(
+          totalPercent.toFixed(4)
+        )}٪).`,
       };
     }
 
-    let runningSum = 0;
-    const splits: SplitEntry[] = selectedMemberIds.map((id, idx) => {
-      const pct = Number(customValues[id] || 0);
-      if (idx === selectedMemberIds.length - 1) {
-        return {
-          memberId: id,
-          percentage: pct,
-          amount: roundUnit(totalAmount - runningSum),
-        };
-      }
-      const amt = roundUnit((totalAmount * pct) / 100);
-      runningSum += amt;
-      return { memberId: id, percentage: pct, amount: amt };
-    });
+    // Normalize by totalPercent with largest-remainder rounding so repeating fractions
+    // (like 33.333333 × 3) split evenly to within 1 smallest currency unit on any amount.
+    const amounts = distributeByWeights(totalAmount, pctList, isIntegerCurrency);
+    const splits: SplitEntry[] = selectedMemberIds.map((id, idx) => ({
+      memberId: id,
+      percentage: pctList[idx],
+      amount: amounts[idx],
+    }));
     return { splits, isValid: true };
   }
 
-  let totalShares = 0;
-  for (const id of selectedMemberIds) {
-    totalShares += Math.max(0, Number(customValues[id] ?? 1));
-  }
+  const shareList = selectedMemberIds.map((id) =>
+    Math.max(0, Number(customValues[id] ?? 1))
+  );
+  const totalShares = shareList.reduce((acc, s) => acc + s, 0);
 
   if (totalShares <= 0) {
     return {
@@ -333,20 +397,12 @@ export function computeSplitsForAmount(
     };
   }
 
-  let runningShareSum = 0;
-  const splits: SplitEntry[] = selectedMemberIds.map((id, idx) => {
-    const sh = Math.max(0, Number(customValues[id] ?? 1));
-    if (idx === selectedMemberIds.length - 1) {
-      return {
-        memberId: id,
-        shares: sh,
-        amount: roundUnit(totalAmount - runningShareSum),
-      };
-    }
-    const amt = roundUnit((totalAmount * sh) / totalShares);
-    runningShareSum += amt;
-    return { memberId: id, shares: sh, amount: amt };
-  });
+  const amounts = distributeByWeights(totalAmount, shareList, isIntegerCurrency);
+  const splits: SplitEntry[] = selectedMemberIds.map((id, idx) => ({
+    memberId: id,
+    shares: shareList[idx],
+    amount: amounts[idx],
+  }));
 
   return { splits, isValid: true };
 }
