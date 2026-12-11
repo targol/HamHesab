@@ -24,7 +24,7 @@
   "appVersionCode": 6,
   "shortcuts": [],
   "generatorApp": "bubblewrap-cli",
-  "webManifestUrl": "https://hamhesab.pages.dev/manifest.webmanifest",
+  "webManifestUrl": "https://hamhesab.pages.dev/manifest.json",
   "fallbackType": "customtabs",
   "features": {},
   "alphaDependencies": {
