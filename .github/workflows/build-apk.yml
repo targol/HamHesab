@@ -37,9 +37,8 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Accept Android SDK Licenses
-        run: |
-          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses || true
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Install Bubblewrap CLI
         run: npm install -g @bubblewrap/cli
@@ -47,12 +46,22 @@ jobs:
       - name: Configure Bubblewrap non-interactively
         run: |
           mkdir -p ~/.bubblewrap
-          cat <<EOF > ~/.bubblewrap/config.json
-          {
-            "jdkPath": "$JAVA_HOME",
-            "androidSdkPath": "$ANDROID_HOME"
-          }
-          EOF
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const os = require("os");
+            const sdkPath = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT;
+            if (!sdkPath) {
+              console.error("ANDROID_HOME is not set!");
+              process.exit(1);
+            }
+            const config = {
+              jdkPath: process.env.JAVA_HOME,
+              androidSdkPath: sdkPath
+            };
+            fs.writeFileSync(path.join(os.homedir(), ".bubblewrap", "config.json"), JSON.stringify(config, null, 2));
+            console.log("Bubblewrap config:", JSON.stringify(config));
+          '
 
       - name: Decode Signing Keystore
         env:
@@ -62,7 +71,7 @@ jobs:
             echo "::error::Secret ANDROID_KEYSTORE_BASE64 is not set in GitHub Actions Secrets."
             exit 1
           fi
-          echo "$KEYSTORE_BASE64" | base64 --decode > twa/android.keystore
+          echo "$KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > twa/android.keystore
 
       - name: Sync Version & Key Alias in twa-manifest.json
         env:
