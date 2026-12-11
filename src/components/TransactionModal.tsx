@@ -7,7 +7,9 @@ import {
   Coins,
   Plus,
   Receipt,
+  Trash2,
   UserCheck,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -15,6 +17,7 @@ import {
   CurrencyCode,
   CustomCategory,
   Group,
+  ItemizedReceiptData,
   PayerEntry,
   SplitMethod,
   Transaction,
@@ -33,11 +36,28 @@ import {
   parseFlexibleNumber,
 } from '../utils/formatters';
 import {
+  computeItemizedReceiptSplits,
   computeSplitsForAmount,
   distributeHighPrecisionPercentages,
 } from '../utils/financeEngine';
 import { CurrencySelect } from './CurrencySelect';
 import { PersianDatePicker } from './PersianDatePicker';
+
+interface DraftReceiptItem {
+  id: string;
+  title: string;
+  amountStr: string;
+  consumerMemberIds: string[];
+}
+
+function createEmptyReceiptItem(index = 0): DraftReceiptItem {
+  return {
+    id: `item-${Date.now()}-${index}-${Math.random().toString(36).slice(2, 6)}`,
+    title: '',
+    amountStr: '',
+    consumerMemberIds: [],
+  };
+}
 
 interface TransactionModalProps {
   isOpen: boolean;
@@ -119,6 +139,18 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     Record<string, string>
   >({});
 
+  // Itemized receipt split state (only active when splitMethod === 'itemized')
+  const [receiptItems, setReceiptItems] = useState<DraftReceiptItem[]>(() => [
+    createEmptyReceiptItem(0),
+  ]);
+  const [itemizedAdjType, setItemizedAdjType] = useState<
+    'none' | 'tax' | 'discount'
+  >('none');
+  const [itemizedAdjMode, setItemizedAdjMode] = useState<'percent' | 'amount'>(
+    'percent'
+  );
+  const [itemizedAdjValueStr, setItemizedAdjValueStr] = useState('');
+
   // Track initialization so background 20s cloud polling NEVER wipes out an open form
   const initializedKeyRef = useRef<string | null>(null);
   const activeMemberIdsKey = activeMembers.map((m) => m.id).join(',');
@@ -198,7 +230,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       } else {
         setSplitMethod(editingTransaction.splitMethod);
         setSelectedSplitMemberIds(
-          editingTransaction.splits.map((s) => s.memberId)
+          editingTransaction.splits.length > 0
+            ? editingTransaction.splits.map((s) => s.memberId)
+            : activeMembers.map((m) => m.id)
         );
         const valMap: Record<string, string> = {};
         editingTransaction.splits.forEach((s) => {
@@ -211,6 +245,40 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           }
         });
         setCustomSplitValues(valMap);
+
+        if (
+          editingTransaction.splitMethod === 'itemized' &&
+          editingTransaction.itemizedData &&
+          Array.isArray(editingTransaction.itemizedData.items) &&
+          editingTransaction.itemizedData.items.length > 0
+        ) {
+          setReceiptItems(
+            editingTransaction.itemizedData.items.map((item, idx) => ({
+              id: item.id || `item-edit-${idx}`,
+              title: item.title || '',
+              amountStr: item.amount > 0 ? String(item.amount) : '',
+              consumerMemberIds: Array.isArray(item.consumerMemberIds)
+                ? item.consumerMemberIds
+                : [],
+            }))
+          );
+          setItemizedAdjType(
+            editingTransaction.itemizedData.adjustmentType || 'none'
+          );
+          setItemizedAdjMode(
+            editingTransaction.itemizedData.adjustmentMode || 'percent'
+          );
+          setItemizedAdjValueStr(
+            editingTransaction.itemizedData.adjustmentValue > 0
+              ? String(editingTransaction.itemizedData.adjustmentValue)
+              : ''
+          );
+        } else {
+          setReceiptItems([createEmptyReceiptItem(0)]);
+          setItemizedAdjType('none');
+          setItemizedAdjMode('percent');
+          setItemizedAdjValueStr('');
+        }
       }
     } else if (prefillTransfer) {
       setTxType('transfer');
@@ -229,8 +297,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setPersianMonthKey(todayMonthKey);
       setNote('ثبت از بخش پیشنهاد هوشمند تسویه');
       setIsMultiPayer(false);
+      setMultiPayerAmounts({});
       setSinglePayerId(prefillTransfer.fromMemberId);
       setTransferToMemberId(prefillTransfer.toMemberId);
+      setReceiptItems([createEmptyReceiptItem(0)]);
+      setItemizedAdjType('none');
+      setItemizedAdjMode('percent');
+      setItemizedAdjValueStr('');
     } else {
       setTxType('expense');
       setTitle('');
@@ -242,6 +315,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setPersianMonthKey(todayMonthKey);
       setNote('');
       setIsMultiPayer(false);
+      setMultiPayerAmounts({});
       setSinglePayerId(validDefaultPayerId);
 
       const otherMember =
@@ -252,6 +326,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       const preferPercentage = group.defaultSplitMethod === 'percentage';
       setSplitMethod(preferPercentage ? 'percentage' : 'shares');
       setSelectedSplitMemberIds(activeMembers.map((m) => m.id));
+      setReceiptItems([createEmptyReceiptItem(0)]);
+      setItemizedAdjType('none');
+      setItemizedAdjMode('percent');
+      setItemizedAdjValueStr('');
 
       const initialCustom: Record<string, string> = {};
       if (preferPercentage) {
@@ -356,7 +434,39 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     setExchangeRateStr(String(defaultRate));
   };
 
-  const numericAmount = parseFlexibleNumber(amountStr);
+  const isItemizedMode =
+    txType === 'expense' &&
+    !isSingleMemberGroup &&
+    splitMethod === 'itemized';
+
+  const itemizedPayload = useMemo<ItemizedReceiptData>(
+    () => ({
+      items: receiptItems.map((item) => ({
+        id: item.id,
+        title: item.title.trim() || undefined,
+        amount: parseFlexibleNumber(item.amountStr),
+        consumerMemberIds: item.consumerMemberIds,
+      })),
+      adjustmentType: itemizedAdjType,
+      adjustmentMode: itemizedAdjMode,
+      adjustmentValue: parseFlexibleNumber(itemizedAdjValueStr),
+    }),
+    [receiptItems, itemizedAdjType, itemizedAdjMode, itemizedAdjValueStr]
+  );
+
+  const itemizedCalculation = useMemo(
+    () =>
+      computeItemizedReceiptSplits(
+        itemizedPayload,
+        activeMembers.map((m) => m.id)
+      ),
+    [itemizedPayload, activeMembers]
+  );
+
+  const manualNumericAmount = parseFlexibleNumber(amountStr);
+  const numericAmount = isItemizedMode
+    ? itemizedCalculation.totalAmount
+    : manualNumericAmount;
   const numericRate =
     currency === group.baseCurrency
       ? 1
@@ -417,8 +527,26 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   };
 
   const handleSplitMethodChange = (newMethod: SplitMethod) => {
+    const previousMethod = splitMethod;
     setSplitMethod(newMethod);
     setSubmitAttemptError(null);
+
+    // If leaving itemized mode with a computed total and manual amount is empty, carry it over
+    if (
+      previousMethod === 'itemized' &&
+      newMethod !== 'itemized' &&
+      itemizedCalculation.totalAmount > 0 &&
+      manualNumericAmount <= 0
+    ) {
+      setAmountStr(String(itemizedCalculation.totalAmount));
+    }
+
+    if (newMethod === 'itemized') {
+      if (receiptItems.length === 0) {
+        setReceiptItems([createEmptyReceiptItem(0)]);
+      }
+      return;
+    }
 
     const effectiveIds =
       selectedSplitMemberIds.length > 0
@@ -434,7 +562,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     }
 
     if (newMethod === 'exact') {
-      setCustomSplitValues(distributeExactEvenly(numericAmount, effectiveIds));
+      const targetTotal =
+        previousMethod === 'itemized' && itemizedCalculation.totalAmount > 0
+          ? itemizedCalculation.totalAmount
+          : manualNumericAmount;
+      setCustomSplitValues(distributeExactEvenly(targetTotal, effectiveIds));
       return;
     }
 
@@ -450,6 +582,66 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       });
       setCustomSplitValues(updated);
     }
+  };
+
+  // Itemized receipt row handlers
+  const handleAddReceiptItem = () => {
+    setSubmitAttemptError(null);
+    setReceiptItems((prev) => [...prev, createEmptyReceiptItem(prev.length)]);
+  };
+
+  const handleRemoveReceiptItem = (itemId: string) => {
+    setSubmitAttemptError(null);
+    setReceiptItems((prev) => {
+      const filtered = prev.filter((item) => item.id !== itemId);
+      return filtered.length > 0 ? filtered : [createEmptyReceiptItem(0)];
+    });
+  };
+
+  const handleUpdateReceiptItem = (
+    itemId: string,
+    patch: Partial<DraftReceiptItem>
+  ) => {
+    setSubmitAttemptError(null);
+    setReceiptItems((prev) =>
+      prev.map((item) => (item.id === itemId ? { ...item, ...patch } : item))
+    );
+  };
+
+  const handleToggleReceiptItemConsumer = (
+    itemId: string,
+    memberId: string
+  ) => {
+    setSubmitAttemptError(null);
+    setReceiptItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== itemId) return item;
+        const exists = item.consumerMemberIds.includes(memberId);
+        return {
+          ...item,
+          consumerMemberIds: exists
+            ? item.consumerMemberIds.filter((id) => id !== memberId)
+            : [...item.consumerMemberIds, memberId],
+        };
+      })
+    );
+  };
+
+  const handleToggleReceiptItemAllConsumers = (itemId: string) => {
+    setSubmitAttemptError(null);
+    const allIds = activeMembers.map((m) => m.id);
+    setReceiptItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== itemId) return item;
+        const allSelected =
+          allIds.length > 0 &&
+          allIds.every((id) => item.consumerMemberIds.includes(id));
+        return {
+          ...item,
+          consumerMemberIds: allSelected ? [] : allIds,
+        };
+      })
+    );
   };
 
   const applyDefaultMemberShares = () => {
@@ -648,6 +840,14 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       };
     }
 
+    if (isItemizedMode) {
+      return {
+        splits: itemizedCalculation.splits,
+        isValid: itemizedCalculation.isValid,
+        errorMessage: itemizedCalculation.errorMessage,
+      };
+    }
+
     return computeSplitsForAmount(
       numericAmount,
       splitMethod,
@@ -660,17 +860,22 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     singleMember,
     transferToMemberId,
     singlePayerId,
+    isItemizedMode,
+    itemizedCalculation,
     numericAmount,
     splitMethod,
     selectedSplitMemberIds,
     numericCustomValues,
   ]);
 
-  // Multi-payer validation
+  // Multi-payer validation + live remaining counter
   const payerValidation = useMemo(() => {
     if (isSingleMemberGroup && singleMember && txType !== 'transfer') {
       return {
         payers: [{ memberId: singleMember.id, amount: numericAmount }],
+        paidSum: numericAmount,
+        remaining: 0,
+        tolerance: 1,
         isValid: true,
         errorMessage: undefined,
       };
@@ -682,6 +887,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         payers: effectivePayerId
           ? [{ memberId: effectivePayerId, amount: numericAmount }]
           : [],
+        paidSum: numericAmount,
+        remaining: 0,
+        tolerance: 1,
         isValid: Boolean(effectivePayerId),
         errorMessage: !effectivePayerId
           ? 'لطفاً پرداخت‌کننده را انتخاب کنید.'
@@ -697,17 +905,30 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         sum += val;
       }
     });
-    const diff = Math.abs(sum - numericAmount);
+    const tolerance = numericAmount >= 1000 ? 1 : 0.02;
+    const rawRemaining = numericAmount - sum;
+    const remaining =
+      numericAmount >= 1000
+        ? Math.round(rawRemaining)
+        : Number(rawRemaining.toFixed(2));
+    const diff = Math.abs(rawRemaining);
     const isValid =
-      entries.length > 0 && diff <= (numericAmount >= 1000 ? 1 : 0.02);
+      numericAmount > 0 && entries.length > 0 && diff <= tolerance;
     return {
       payers: entries,
+      paidSum: sum,
+      remaining,
+      tolerance,
       isValid,
       errorMessage:
         !isValid && numericAmount > 0
-          ? `مجموع پرداختی افراد (${formatNumber(
-              sum
-            )}) باید برابر با مبلغ کل (${formatNumber(numericAmount)}) باشد.`
+          ? remaining > tolerance
+            ? `${formatCurrency(remaining, currency)} از مبلغ کل باقی مانده است.`
+            : remaining < -tolerance
+            ? `${formatCurrency(Math.abs(remaining), currency)} بیشتر از مبلغ کل وارد شده است.`
+            : `مجموع پرداختی افراد (${formatNumber(
+                sum
+              )}) باید برابر با مبلغ کل (${formatNumber(numericAmount)}) باشد.`
           : undefined,
     };
   }, [
@@ -719,6 +940,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     group.activeMemberId,
     numericAmount,
     multiPayerAmounts,
+    currency,
   ]);
 
   if (!isOpen) return null;
@@ -729,11 +951,34 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     splitCalculation.isValid &&
     payerValidation.isValid;
 
+  const handleFillRemainingPayer = (memberId: string) => {
+    if (payerValidation.remaining <= 0) return;
+    setSubmitAttemptError(null);
+    setMultiPayerAmounts((prev) => {
+      const currentVal = parseFlexibleNumber(prev[memberId] || '0');
+      const nextVal = currentVal + payerValidation.remaining;
+      const formatted =
+        numericAmount >= 1000
+          ? String(Math.round(nextVal))
+          : String(Number(nextVal.toFixed(2)));
+      return {
+        ...prev,
+        [memberId]: formatted,
+      };
+    });
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
     if (!title.trim()) {
       setSubmitAttemptError('لطفاً عنوان تراکنش را وارد کنید.');
+      return;
+    }
+    if (isItemizedMode && !splitCalculation.isValid) {
+      setSubmitAttemptError(
+        splitCalculation.errorMessage || 'لطفاً آیتم‌های فاکتور را کامل وارد کنید.'
+      );
       return;
     }
     if (numericAmount <= 0) {
@@ -755,6 +1000,28 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
     setSubmitAttemptError(null);
     const finalDate = date || getLocalTodayIso();
+    const finalSplitMethod: SplitMethod =
+      txType === 'transfer'
+        ? 'exact'
+        : isSingleMemberGroup
+        ? 'equal'
+        : splitMethod;
+
+    const cleanItemizedData: ItemizedReceiptData | undefined =
+      finalSplitMethod === 'itemized'
+        ? {
+            items: itemizedPayload.items.filter(
+              (item) => item.amount > 0 && item.consumerMemberIds.length > 0
+            ),
+            adjustmentType: itemizedPayload.adjustmentType,
+            adjustmentMode: itemizedPayload.adjustmentMode,
+            adjustmentValue:
+              itemizedPayload.adjustmentType === 'none'
+                ? 0
+                : itemizedPayload.adjustmentValue,
+          }
+        : undefined;
+
     onSave(
       {
         groupId: group.id,
@@ -768,13 +1035,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         date: finalDate,
         persianMonthKey: dateToPersianMonthKey(finalDate) || persianMonthKey,
         payers: payerValidation.payers,
-        splitMethod:
-          txType === 'transfer'
-            ? 'exact'
-            : isSingleMemberGroup
-            ? 'equal'
-            : splitMethod,
+        splitMethod: finalSplitMethod,
         splits: splitCalculation.splits,
+        itemizedData: cleanItemizedData,
         note: note.trim() || undefined,
       },
       editingTransaction?.id
@@ -940,23 +1203,42 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           <div className="p-4 rounded-2xl bg-stone-50 dark:bg-slate-800/50 border border-stone-200/80 dark:border-slate-800 space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="sm:col-span-2">
-                <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1.5">
-                  مبلغ کل ({getCurrencyMeta(currency).symbol})
-                </label>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  dir="ltr"
-                  required
-                  value={amountStr}
-                  onChange={(e) => handleAmountChange(e.target.value)}
-                  placeholder="مثلاً ۱۲۵۰۰۰۰"
-                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-base font-bold tabular-nums text-right text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
-                />
-                {numericAmount > 0 && (
-                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                    {formatCurrency(numericAmount, currency)}
-                  </p>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                    مبلغ کل ({getCurrencyMeta(currency).symbol})
+                  </label>
+                  {isItemizedMode && (
+                    <span className="text-[11px] font-medium text-teal-700 dark:text-teal-400">
+                      محاسبه خودکار از فاکتور
+                    </span>
+                  )}
+                </div>
+                {isItemizedMode ? (
+                  <div className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-stone-100/80 dark:bg-slate-900/70 border border-stone-200 dark:border-slate-700 text-base font-bold tabular-nums text-right text-slate-900 dark:text-slate-100 flex items-center justify-between">
+                    <span>
+                      {numericAmount > 0
+                        ? formatCurrency(numericAmount, currency)
+                        : '۰'}
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      dir="ltr"
+                      required
+                      value={amountStr}
+                      onChange={(e) => handleAmountChange(e.target.value)}
+                      placeholder="مثلاً ۱۲۵۰۰۰۰"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-base font-bold tabular-nums text-right text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                    />
+                    {numericAmount > 0 && (
+                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                        {formatCurrency(numericAmount, currency)}
+                      </p>
+                    )}
+                  </>
                 )}
               </div>
 
@@ -1083,18 +1365,23 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-medium text-slate-600 dark:text-slate-300">
-                    چه کسی پرداخت کرد؟
+                    پرداخت‌کننده
                   </label>
                   <button
-                      type="button"
-                      onClick={() => {
-                        setIsMultiPayer((prev) => !prev);
-                        setSubmitAttemptError(null);
-                      }}
-                      className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
-                    >
-                      {isMultiPayer ? 'پرداخت تکی' : 'چند پرداخت‌کننده'}
-                    </button>
+                    type="button"
+                    onClick={() => {
+                      setIsMultiPayer((prev) => !prev);
+                      setSubmitAttemptError(null);
+                    }}
+                    className={`inline-flex items-center gap-1 text-xs font-semibold transition-colors cursor-pointer ${
+                      isMultiPayer
+                        ? 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                        : 'text-teal-700 dark:text-teal-400 hover:underline'
+                    }`}
+                  >
+                    <Users className="w-3.5 h-3.5" />
+                    <span>{isMultiPayer ? 'تک‌نفره' : 'چند نفر'}</span>
+                  </button>
                 </div>
 
                 {!isMultiPayer ? (
@@ -1112,37 +1399,80 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   </select>
                 ) : (
                   <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700 space-y-2.5">
+                    {/* Live Remaining Counter */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-stone-200/80 dark:border-slate-700/80 text-xs">
+                      <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+                        مجموع:{' '}
+                        <strong className="text-slate-800 dark:text-slate-200">
+                          {formatCurrency(payerValidation.paidSum, currency)}
+                        </strong>
+                      </span>
+                      {numericAmount <= 0 ? (
+                        <span className="text-slate-400 dark:text-slate-500">
+                          {isItemizedMode
+                            ? 'آیتم‌ها را وارد کنید'
+                            : 'مبلغ کل را وارد کنید'}
+                        </span>
+                      ) : payerValidation.isValid ? (
+                        <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
+                          <Check className="w-3.5 h-3.5" />
+                          <span>تکمیل شد</span>
+                        </span>
+                      ) : payerValidation.remaining > 0 ? (
+                        <span className="font-semibold text-amber-700 dark:text-amber-400 tabular-nums">
+                          باقی‌مانده:{' '}
+                          {formatCurrency(payerValidation.remaining, currency)}
+                        </span>
+                      ) : (
+                        <span className="font-semibold text-rose-600 dark:text-rose-400 tabular-nums">
+                          مازاد:{' '}
+                          {formatCurrency(
+                            Math.abs(payerValidation.remaining),
+                            currency
+                          )}
+                        </span>
+                      )}
+                    </div>
+
                     {activeMembers.map((m) => (
                       <div
                         key={m.id}
-                        className="flex items-center justify-between gap-3"
+                        className="flex items-center justify-between gap-2"
                       >
-                        <span className="text-sm font-medium text-slate-700 dark:text-slate-200 truncate">
+                        <span className="text-sm font-medium text-slate-700 dark:text-slate-200 truncate flex-1 min-w-0">
                           {formatMemberDisplayName(m, group.members)}
                         </span>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          dir="ltr"
-                          placeholder="0"
-                          value={multiPayerAmounts[m.id] || ''}
-                          onChange={(e) => {
-                            setSubmitAttemptError(null);
-                            setMultiPayerAmounts((prev) => ({
-                              ...prev,
-                              [m.id]: normalizeNumericInput(e.target.value),
-                            }));
-                          }}
-                          className="w-36 min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-sm tabular-nums text-left"
-                        />
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {numericAmount > 0 &&
+                            payerValidation.remaining >
+                              payerValidation.tolerance && (
+                              <button
+                                type="button"
+                                onClick={() => handleFillRemainingPayer(m.id)}
+                                title="افزودن مبلغ باقی‌مانده به این عضو"
+                                className="px-2 py-1 rounded-lg text-[11px] font-semibold text-teal-700 dark:text-teal-400 bg-teal-50 dark:bg-teal-950/40 hover:bg-teal-100 dark:hover:bg-teal-900/50 transition-colors cursor-pointer whitespace-nowrap"
+                              >
+                                + باقی
+                              </button>
+                            )}
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            dir="ltr"
+                            placeholder="0"
+                            value={multiPayerAmounts[m.id] || ''}
+                            onChange={(e) => {
+                              setSubmitAttemptError(null);
+                              setMultiPayerAmounts((prev) => ({
+                                ...prev,
+                                [m.id]: normalizeNumericInput(e.target.value),
+                              }));
+                            }}
+                            className="w-32 sm:w-36 min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-sm tabular-nums text-left"
+                          />
+                        </div>
                       </div>
                     ))}
-                    {payerValidation.errorMessage && (
-                      <p className="text-xs text-rose-600 dark:text-rose-400 flex items-center gap-1.5 pt-1">
-                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                        <span>{payerValidation.errorMessage}</span>
-                      </p>
-                    )}
                   </div>
                 )}
               </div>
@@ -1152,33 +1482,36 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-medium text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
                     <Calculator className="w-3.5 h-3.5" />
-                    <span>روش تقسیم بین اعضا</span>
+                    <span>نحوه تقسیم</span>
                   </label>
 
-                  <button
-                    type="button"
-                    onClick={applyDefaultMemberShares}
-                    className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
-                  >
-                    بازنشانی به سهم پیش‌فرض اعضا
-                  </button>
+                  {!isItemizedMode && (
+                    <button
+                      type="button"
+                      onClick={applyDefaultMemberShares}
+                      className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline cursor-pointer"
+                    >
+                      بازنشانی پیش‌فرض
+                    </button>
+                  )}
                 </div>
 
                 {/* Split Method Selector */}
-                <div className="grid grid-cols-4 gap-1.5 p-1 bg-stone-100 dark:bg-slate-800 rounded-xl">
+                <div className="grid grid-cols-5 gap-1 p-1 bg-stone-100 dark:bg-slate-800 rounded-xl">
                   {(
                     [
-                      { id: 'shares', label: 'سهمی (ضریب)' },
+                      { id: 'shares', label: 'سهمی' },
                       { id: 'equal', label: 'مساوی' },
-                      { id: 'percentage', label: 'درصدی (٪)' },
-                      { id: 'exact', label: 'مبلغ دقیق' },
+                      { id: 'percentage', label: 'درصدی' },
+                      { id: 'exact', label: 'مبلغی' },
+                      { id: 'itemized', label: 'آیتمی' },
                     ] as { id: SplitMethod; label: string }[]
                   ).map((item) => (
                     <button
                       key={item.id}
                       type="button"
                       onClick={() => handleSplitMethodChange(item.id)}
-                      className={`min-h-[38px] px-1.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                      className={`min-h-[38px] px-1 py-1.5 text-[11px] sm:text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
                         splitMethod === item.id
                           ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                           : 'text-slate-600 dark:text-slate-400 hover:text-slate-900'
@@ -1189,92 +1522,352 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   ))}
                 </div>
 
-                {/* Members list for splitting */}
-                <div className="divide-y divide-stone-200/70 dark:divide-slate-800 rounded-xl border border-stone-200 dark:border-slate-800 overflow-hidden">
-                  {activeMembers.map((member) => {
-                    const isChecked = selectedSplitMemberIds.includes(
-                      member.id
-                    );
-                    const computedEntry = splitCalculation.splits.find(
-                      (s) => s.memberId === member.id
-                    );
-                    const calculatedShare = computedEntry
-                      ? computedEntry.amount
-                      : 0;
-
-                    return (
-                      <div
-                        key={member.id}
-                        className={`flex items-center justify-between gap-2 px-3 py-2.5 transition-colors ${
-                          isChecked
-                            ? 'bg-white dark:bg-slate-900'
-                            : 'bg-stone-50/70 dark:bg-slate-900/40 opacity-60'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => toggleSplitMember(member.id)}
-                          className="min-h-[38px] min-w-0 flex items-center gap-2.5 text-right flex-1"
-                        >
+                {isItemizedMode ? (
+                  /* Itemized Restaurant / Receipt Split Section */
+                  <div className="space-y-3">
+                    <div className="space-y-2.5">
+                      {receiptItems.map((item, idx) => {
+                        const allSelected =
+                          activeMembers.length > 0 &&
+                          activeMembers.every((m) =>
+                            item.consumerMemberIds.includes(m.id)
+                          );
+                        return (
                           <div
-                            className={`w-5 h-5 rounded-md flex items-center justify-center border shrink-0 transition-colors ${
-                              isChecked
-                                ? 'bg-teal-600 border-teal-600 text-white'
-                                : 'border-stone-300 dark:border-slate-600'
+                            key={item.id}
+                            className="p-3 rounded-xl bg-stone-50/90 dark:bg-slate-800/50 border border-stone-200 dark:border-slate-700/90 space-y-2.5"
+                          >
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="text"
+                                value={item.title}
+                                onChange={(e) =>
+                                  handleUpdateReceiptItem(item.id, {
+                                    title: e.target.value,
+                                  })
+                                }
+                                placeholder={`آیتم ${idx + 1} (اختیاری)`}
+                                className="flex-1 min-w-0 min-h-[38px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                              />
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                dir="ltr"
+                                value={item.amountStr}
+                                onChange={(e) =>
+                                  handleUpdateReceiptItem(item.id, {
+                                    amountStr: normalizeNumericInput(
+                                      e.target.value
+                                    ),
+                                  })
+                                }
+                                placeholder="مبلغ"
+                                className="w-28 sm:w-32 min-h-[38px] px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs sm:text-sm font-semibold tabular-nums text-left text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveReceiptItem(item.id)}
+                                aria-label="حذف آیتم"
+                                title="حذف آیتم"
+                                className="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors shrink-0 cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+
+                            {/* Consumer Chips */}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleToggleReceiptItemAllConsumers(item.id)
+                                }
+                                className={`min-h-[30px] px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                                  allSelected
+                                    ? 'bg-slate-800 dark:bg-slate-200 text-white dark:text-slate-900 border-slate-800 dark:border-slate-200'
+                                    : 'bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 border-stone-200 dark:border-slate-700 hover:border-slate-400'
+                                }`}
+                              >
+                                همه
+                              </button>
+                              {activeMembers.map((m) => {
+                                const selected =
+                                  item.consumerMemberIds.includes(m.id);
+                                return (
+                                  <button
+                                    key={m.id}
+                                    type="button"
+                                    onClick={() =>
+                                      handleToggleReceiptItemConsumer(
+                                        item.id,
+                                        m.id
+                                      )
+                                    }
+                                    className={`min-h-[30px] px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
+                                      selected
+                                        ? 'bg-teal-600 text-white border-teal-600'
+                                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-stone-200 dark:border-slate-700 hover:border-teal-400'
+                                    }`}
+                                  >
+                                    {formatMemberDisplayName(m, group.members)}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleAddReceiptItem}
+                      className="w-full min-h-[40px] px-3 py-2 rounded-xl border border-dashed border-stone-300 dark:border-slate-700 text-xs font-semibold text-teal-700 dark:text-teal-400 hover:bg-teal-50/50 dark:hover:bg-teal-950/20 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>افزودن آیتم</span>
+                    </button>
+
+                    {/* Optional Tax/Service or Discount */}
+                    <div className="p-3 rounded-xl bg-stone-50/70 dark:bg-slate-800/40 border border-stone-200/80 dark:border-slate-800 space-y-2.5">
+                      <div className="grid grid-cols-3 gap-1 p-0.5 bg-stone-100 dark:bg-slate-800 rounded-lg">
+                        {(
+                          [
+                            { id: 'none', label: 'بدون تغییر' },
+                            { id: 'tax', label: 'مالیات / سرویس +' },
+                            { id: 'discount', label: 'تخفیف −' },
+                          ] as const
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              setItemizedAdjType(opt.id);
+                              setSubmitAttemptError(null);
+                            }}
+                            className={`min-h-[32px] px-1.5 py-1 text-[11px] font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                              itemizedAdjType === opt.id
+                                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                                : 'text-slate-500 dark:text-slate-400'
                             }`}
                           >
-                            {isChecked && <Check className="w-3.5 h-3.5" />}
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {itemizedAdjType !== 'none' && (
+                        <div className="flex items-center gap-2">
+                          <div className="flex p-0.5 bg-stone-100 dark:bg-slate-800 rounded-lg shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setItemizedAdjMode('percent')}
+                              className={`min-h-[34px] px-2.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                                itemizedAdjMode === 'percent'
+                                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                                  : 'text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              ٪
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setItemizedAdjMode('amount')}
+                              className={`min-h-[34px] px-2.5 text-xs font-semibold rounded-md transition-colors cursor-pointer ${
+                                itemizedAdjMode === 'amount'
+                                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                                  : 'text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              {getCurrencyMeta(currency).symbol}
+                            </button>
                           </div>
-                          <div className="min-w-0">
-                            <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                              {formatMemberDisplayName(member, group.members)}
-                            </div>
-                            {isChecked && numericAmount > 0 && (
-                              <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums truncate">
-                                سهم: {formatCurrency(calculatedShare, currency)}
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            dir="ltr"
+                            value={itemizedAdjValueStr}
+                            onChange={(e) => {
+                              setSubmitAttemptError(null);
+                              setItemizedAdjValueStr(
+                                normalizeNumericInput(e.target.value)
+                              );
+                            }}
+                            placeholder={
+                              itemizedAdjMode === 'percent'
+                                ? 'مثلاً ۹ یا ۱۰'
+                                : 'مبلغ'
+                            }
+                            className="flex-1 min-w-0 min-h-[36px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs sm:text-sm font-semibold tabular-nums text-left"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Live Calculated Summary & Per-Member Shares */}
+                    {itemizedCalculation.isValid &&
+                      itemizedCalculation.splits.length > 0 && (
+                        <div className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400 pb-2 border-b border-stone-100 dark:border-slate-800">
+                            <span className="tabular-nums">
+                              جمع آیتم‌ها:{' '}
+                              {formatCurrency(
+                                itemizedCalculation.itemsSubtotal,
+                                currency
+                              )}
+                            </span>
+                            {itemizedCalculation.adjustmentDelta !== 0 && (
+                              <span
+                                className={`tabular-nums font-medium ${
+                                  itemizedCalculation.adjustmentDelta > 0
+                                    ? 'text-amber-700 dark:text-amber-400'
+                                    : 'text-emerald-700 dark:text-emerald-400'
+                                }`}
+                              >
+                                {itemizedCalculation.adjustmentDelta > 0
+                                  ? `+ ${formatCurrency(
+                                      itemizedCalculation.adjustmentDelta,
+                                      currency
+                                    )}`
+                                  : `− ${formatCurrency(
+                                      Math.abs(
+                                        itemizedCalculation.adjustmentDelta
+                                      ),
+                                      currency
+                                    )}`}
+                              </span>
+                            )}
+                          </div>
+                          <div className="space-y-1">
+                            {itemizedCalculation.splits.map((s) => {
+                              const m = group.members.find(
+                                (mem) => mem.id === s.memberId
+                              );
+                              return (
+                                <div
+                                  key={s.memberId}
+                                  className="flex items-center justify-between text-xs"
+                                >
+                                  <span className="font-medium text-slate-700 dark:text-slate-200 truncate">
+                                    {formatMemberDisplayName(m, group.members)}
+                                  </span>
+                                  <span className="font-bold text-slate-900 dark:text-slate-100 tabular-nums">
+                                    {formatCurrency(s.amount, currency)}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                    {!itemizedCalculation.isValid &&
+                      itemizedCalculation.errorMessage &&
+                      receiptItems.some(
+                        (item) =>
+                          parseFlexibleNumber(item.amountStr) > 0 ||
+                          item.consumerMemberIds.length > 0
+                      ) && (
+                        <p className="text-xs text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
+                          <AlertCircle className="w-4 h-4 shrink-0" />
+                          <span>{itemizedCalculation.errorMessage}</span>
+                        </p>
+                      )}
+                  </div>
+                ) : (
+                  <>
+                    {/* Members list for standard splitting (shares / equal / percentage / exact) */}
+                    <div className="divide-y divide-stone-200/70 dark:divide-slate-800 rounded-xl border border-stone-200 dark:border-slate-800 overflow-hidden">
+                      {activeMembers.map((member) => {
+                        const isChecked = selectedSplitMemberIds.includes(
+                          member.id
+                        );
+                        const computedEntry = splitCalculation.splits.find(
+                          (s) => s.memberId === member.id
+                        );
+                        const calculatedShare = computedEntry
+                          ? computedEntry.amount
+                          : 0;
+
+                        return (
+                          <div
+                            key={member.id}
+                            className={`flex items-center justify-between gap-2 px-3 py-2.5 transition-colors ${
+                              isChecked
+                                ? 'bg-white dark:bg-slate-900'
+                                : 'bg-stone-50/70 dark:bg-slate-900/40 opacity-60'
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => toggleSplitMember(member.id)}
+                              className="min-h-[38px] min-w-0 flex items-center gap-2.5 text-right flex-1"
+                            >
+                              <div
+                                className={`w-5 h-5 rounded-md flex items-center justify-center border shrink-0 transition-colors ${
+                                  isChecked
+                                    ? 'bg-teal-600 border-teal-600 text-white'
+                                    : 'border-stone-300 dark:border-slate-600'
+                                }`}
+                              >
+                                {isChecked && <Check className="w-3.5 h-3.5" />}
+                              </div>
+                              <div className="min-w-0">
+                                <div className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                                  {formatMemberDisplayName(
+                                    member,
+                                    group.members
+                                  )}
+                                </div>
+                                {isChecked && numericAmount > 0 && (
+                                  <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums truncate">
+                                    سهم:{' '}
+                                    {formatCurrency(calculatedShare, currency)}
+                                  </div>
+                                )}
+                              </div>
+                            </button>
+
+                            {/* Input for shares / percentage / exact */}
+                            {isChecked && splitMethod !== 'equal' && (
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <input
+                                  type="text"
+                                  inputMode="decimal"
+                                  dir="ltr"
+                                  value={customSplitValues[member.id] ?? ''}
+                                  onChange={(e) =>
+                                    handleSplitValueChange(
+                                      member.id,
+                                      e.target.value
+                                    )
+                                  }
+                                  className="w-24 sm:w-28 min-h-[36px] px-2 py-1 rounded-lg bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs sm:text-sm font-semibold tabular-nums text-center"
+                                />
+                                <span className="text-xs text-slate-500 dark:text-slate-400 w-8">
+                                  {splitMethod === 'percentage'
+                                    ? '٪'
+                                    : splitMethod === 'shares'
+                                    ? 'سهم'
+                                    : getCurrencyMeta(currency).code}
+                                </span>
                               </div>
                             )}
                           </div>
-                        </button>
+                        );
+                      })}
+                    </div>
 
-                        {/* Input for shares / percentage / exact */}
-                        {isChecked && splitMethod !== 'equal' && (
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              dir="ltr"
-                              value={customSplitValues[member.id] ?? ''}
-                              onChange={(e) =>
-                                handleSplitValueChange(
-                                  member.id,
-                                  e.target.value
-                                )
-                              }
-                              className="w-24 sm:w-28 min-h-[36px] px-2 py-1 rounded-lg bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs sm:text-sm font-semibold tabular-nums text-center"
-                            />
-                            <span className="text-xs text-slate-500 dark:text-slate-400 w-8">
-                              {splitMethod === 'percentage'
-                                ? '٪'
-                                : splitMethod === 'shares'
-                                ? 'سهم'
-                                : getCurrencyMeta(currency).code}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {numericAmount > 0 &&
-                  !splitCalculation.isValid &&
-                  splitCalculation.errorMessage && (
-                    <p className="text-xs text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
-                      <AlertCircle className="w-4 h-4 shrink-0" />
-                      <span>{splitCalculation.errorMessage}</span>
-                    </p>
-                  )}
+                    {numericAmount > 0 &&
+                      !splitCalculation.isValid &&
+                      splitCalculation.errorMessage && (
+                        <p className="text-xs text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
+                          <AlertCircle className="w-4 h-4 shrink-0" />
+                          <span>{splitCalculation.errorMessage}</span>
+                        </p>
+                      )}
+                  </>
+                )}
               </div>
             </>
           )}

@@ -70,6 +70,36 @@ export function verifyAdminRequest(request: Request, env: Env): Response | null 
   return null;
 }
 
+/**
+ * Checks whether a group is archived (locked / read-only) in D1.
+ * Returns a 403 Response if archived, otherwise null.
+ */
+export async function assertGroupNotArchived(
+  db: D1Database,
+  groupId: string
+): Promise<Response | null> {
+  if (!groupId) return null;
+  try {
+    const row = await db
+      .prepare(`SELECT is_archived FROM groups WHERE id = ?`)
+      .bind(groupId)
+      .first<{ is_archived?: number | null }>();
+    if (row && Number(row.is_archived || 0) === 1) {
+      return jsonResponse(
+        {
+          ok: false,
+          error:
+            'این گروه آرشیو و قفل شده است؛ برای ایجاد تغییر ابتدا قفل گروه را باز کنید.',
+        },
+        403
+      );
+    }
+  } catch {
+    // Column might not exist on legacy D1 before migration; allow safe fallback
+  }
+  return null;
+}
+
 let schemaInitialized = false;
 let analyticsSchemaInitialized = false;
 
@@ -127,7 +157,6 @@ export async function ensureD1Schema(db: D1Database): Promise<void> {
         invite_code TEXT NOT NULL UNIQUE,
         name TEXT NOT NULL,
         description TEXT,
-        type TEXT NOT NULL,
         base_currency TEXT NOT NULL DEFAULT 'IRT',
         permission_mode TEXT NOT NULL DEFAULT 'open',
         default_split_method TEXT NOT NULL DEFAULT 'equal',
@@ -180,6 +209,7 @@ export async function ensureD1Schema(db: D1Database): Promise<void> {
         persian_month_key TEXT,
         payers_json TEXT NOT NULL,
         split_method TEXT NOT NULL,
+        items_json TEXT,
         note TEXT,
         created_by_member_id TEXT NOT NULL,
         created_by_user_id TEXT,
@@ -258,6 +288,139 @@ export async function ensureD1Schema(db: D1Database): Promise<void> {
   } catch {
     // Column already exists; safe to ignore
   }
+
+  // Safely ensure `groups.is_archived` / `groups.archived_at` exist and drop legacy `groups.type`
+  try {
+    const groupCols = await db
+      .prepare(`PRAGMA table_info(groups)`)
+      .all<{ name: string }>();
+    const colNames = new Set((groupCols.results || []).map((col) => col.name));
+
+    if (!colNames.has('is_archived')) {
+      try {
+        await db
+          .prepare(
+            `ALTER TABLE groups ADD COLUMN is_archived INTEGER NOT NULL DEFAULT 0`
+          )
+          .run();
+      } catch {
+        // Safe to ignore if already added concurrently
+      }
+    }
+
+    if (!colNames.has('archived_at')) {
+      try {
+        await db.prepare(`ALTER TABLE groups ADD COLUMN archived_at TEXT`).run();
+      } catch {
+        // Safe to ignore if already added concurrently
+      }
+    }
+
+    const hasLegacyGroupType = colNames.has('type');
+    if (hasLegacyGroupType) {
+      try {
+        await db.prepare(`ALTER TABLE groups DROP COLUMN type`).run();
+      } catch {
+        // Fallback for tables created with CHECK (type IN ('trip', 'household')): safe table rebuild
+        await db.batch([
+          db.prepare(`PRAGMA foreign_keys = OFF`),
+          db.prepare(`
+            CREATE TABLE groups_new (
+              id TEXT PRIMARY KEY,
+              invite_code TEXT NOT NULL UNIQUE,
+              name TEXT NOT NULL,
+              description TEXT,
+              base_currency TEXT NOT NULL DEFAULT 'IRT',
+              permission_mode TEXT NOT NULL DEFAULT 'open' CHECK (permission_mode IN ('open', 'restricted')),
+              default_split_method TEXT NOT NULL DEFAULT 'equal',
+              creator_user_id TEXT NOT NULL,
+              is_archived INTEGER NOT NULL DEFAULT 0,
+              archived_at TEXT,
+              created_at TEXT NOT NULL
+            )
+          `),
+          db.prepare(`
+            INSERT INTO groups_new (
+              id, invite_code, name, description, base_currency,
+              permission_mode, default_split_method, creator_user_id,
+              is_archived, archived_at, created_at
+            )
+            SELECT
+              id, invite_code, name, description, base_currency,
+              permission_mode, default_split_method, creator_user_id,
+              is_archived, archived_at, created_at
+            FROM groups
+          `),
+          db.prepare(`DROP TABLE groups`),
+          db.prepare(`ALTER TABLE groups_new RENAME TO groups`),
+          db.prepare(
+            `CREATE INDEX IF NOT EXISTS idx_groups_invite_code ON groups(invite_code)`
+          ),
+          db.prepare(`PRAGMA foreign_keys = ON`),
+        ]);
+      }
+    }
+  } catch {
+    // Ignore if already migrated
+  }
+
+  // Safely ensure `expenses.items_json` and `expenses.payers_json` exist on legacy D1 databases
+  try {
+    const expenseCols = await db
+      .prepare(`PRAGMA table_info(expenses)`)
+      .all<{ name: string }>();
+    const expenseColNames = new Set(
+      (expenseCols.results || []).map((col) => col.name)
+    );
+
+    if (!expenseColNames.has('items_json')) {
+      try {
+        await db.prepare(`ALTER TABLE expenses ADD COLUMN items_json TEXT`).run();
+      } catch {
+        // Safe to ignore if already added concurrently
+      }
+    }
+
+    if (!expenseColNames.has('payers_json')) {
+      try {
+        await db
+          .prepare(
+            `ALTER TABLE expenses ADD COLUMN payers_json TEXT NOT NULL DEFAULT '[]'`
+          )
+          .run();
+      } catch {
+        // Safe to ignore if already added concurrently
+      }
+    }
+  } catch {
+    // Ignore if already migrated
+  }
+
+  await db.batch([
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS user_credentials (
+        user_id TEXT PRIMARY KEY,
+        identifier TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        password_salt TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    `),
+    db.prepare(`
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_user_credentials_identifier ON user_credentials(identifier)
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS device_link_codes (
+        code_hash TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    `),
+    db.prepare(`
+      CREATE INDEX IF NOT EXISTS idx_device_link_codes_expires_at ON device_link_codes(expires_at)
+    `),
+  ]);
 
   await ensureAnalyticsSchema(db);
 

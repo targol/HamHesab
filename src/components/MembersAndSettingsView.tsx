@@ -1661,48 +1661,50 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
             </div>
           </div>
 
-          {/* Lifecycle Buttons: Archive, Leave, Permanent Delete */}
-          <div className="pt-3 border-t border-stone-100 dark:border-slate-800 grid grid-cols-3 gap-2">
+          {/* Lifecycle Buttons: Archive & Lock, Leave, Permanent Delete */}
+          <div className="pt-3 border-t border-stone-100 dark:border-slate-800 space-y-2">
             <button
               type="button"
               onClick={() => onToggleArchiveGroup(group)}
-              className="min-h-[42px] px-2 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-300 text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
+              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 dark:hover:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-300 text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               {group.isArchived ? (
                 <>
-                  <ArchiveRestore className="w-4 h-4 shrink-0" />
-                  <span>فعال</span>
+                  <Unlock className="w-4 h-4 shrink-0" />
+                  <span>خروج از آرشیو و باز کردن قفل</span>
                 </>
               ) : (
                 <>
-                  <Archive className="w-4 h-4 shrink-0" />
-                  <span>آرشیو</span>
+                  <Lock className="w-4 h-4 shrink-0" />
+                  <span>آرشیو و قفل گروه</span>
                 </>
               )}
             </button>
 
-            <button
-              type="button"
-              disabled={group.creatorUserId === currentUser.userId}
-              onClick={() => setShowLeaveConfirm(true)}
-              className="min-h-[42px] px-2 py-2 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 disabled:opacity-40 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
-            >
-              <LogOut className="w-4 h-4 shrink-0" />
-              <span>خروج</span>
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={group.creatorUserId === currentUser.userId}
+                onClick={() => setShowLeaveConfirm(true)}
+                className="min-h-[42px] px-2 py-2 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 disabled:opacity-40 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <LogOut className="w-4 h-4 shrink-0" />
+                <span>خروج از گروه</span>
+              </button>
 
-            <button
-              type="button"
-              disabled={!isGroupCreator}
-              onClick={() => {
-                setConfirmGroupNameInput('');
-                setShowDeleteConfirmModal(true);
-              }}
-              className="min-h-[42px] px-2 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 border border-rose-200 dark:border-rose-800 disabled:opacity-40 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center justify-center gap-1 whitespace-nowrap cursor-pointer"
-            >
-              <Trash2 className="w-4 h-4 shrink-0" />
-              <span>حذف</span>
-            </button>
+              <button
+                type="button"
+                disabled={!isGroupCreator}
+                onClick={() => {
+                  setConfirmGroupNameInput('');
+                  setShowDeleteConfirmModal(true);
+                }}
+                className="min-h-[42px] px-2 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 border border-rose-200 dark:border-rose-800 disabled:opacity-40 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4 shrink-0" />
+                <span>حذف گروه</span>
+              </button>
+            </div>
           </div>
 
           {showLeaveConfirm && (

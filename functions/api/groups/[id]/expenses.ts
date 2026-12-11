@@ -1,4 +1,9 @@
-import { ensureD1Schema, jsonResponse, PagesFunction } from '../../_types';
+import {
+  assertGroupNotArchived,
+  ensureD1Schema,
+  jsonResponse,
+  PagesFunction,
+} from '../../_types';
 
 export const onRequestPost: PagesFunction<{ id: string }> = async ({
   request,
@@ -12,6 +17,8 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
     await ensureD1Schema(env.DB);
 
     const groupId = params.id;
+    const lockedResponse = await assertGroupNotArchived(env.DB, groupId);
+    if (lockedResponse) return lockedResponse;
     const body = (await request.json()) as {
       transaction?: {
         id: string;
@@ -83,6 +90,12 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
 
     if (body.transaction) {
       const tx = body.transaction;
+      if (tx.type !== 'expense' && tx.type !== 'transfer') {
+        return jsonResponse(
+          { ok: false, error: 'نوع تراکنش نامعتبر است.' },
+          400
+        );
+      }
       statements.push(
         env.DB.prepare(
           `INSERT OR REPLACE INTO expenses (id, group_id, type, title, category, amount, currency, exchange_rate, base_amount, date, persian_month_key, payers_json, split_method, note, created_by_member_id, created_by_user_id, created_at, is_deleted, recurring_template_id)
@@ -225,6 +238,8 @@ export const onRequestPut: PagesFunction<{ id: string }> = async ({
     await ensureD1Schema(env.DB);
 
     const groupId = params.id;
+    const lockedResponse = await assertGroupNotArchived(env.DB, groupId);
+    if (lockedResponse) return lockedResponse;
     const body = (await request.json()) as {
       transaction: {
         id: string;
@@ -282,6 +297,12 @@ export const onRequestPut: PagesFunction<{ id: string }> = async ({
     };
 
     const tx = body.transaction;
+    if (!tx || (tx.type !== 'expense' && tx.type !== 'transfer')) {
+      return jsonResponse(
+        { ok: false, error: 'نوع تراکنش نامعتبر است.' },
+        400
+      );
+    }
     const statements = [
       env.DB.prepare(
         `UPDATE expenses
@@ -403,6 +424,8 @@ export const onRequestDelete: PagesFunction<{ id: string }> = async ({
     await ensureD1Schema(env.DB);
 
     const groupId = params.id;
+    const lockedResponse = await assertGroupNotArchived(env.DB, groupId);
+    if (lockedResponse) return lockedResponse;
     const url = new URL(request.url);
     const transactionId = url.searchParams.get('transactionId');
     const recurringId = url.searchParams.get('recurringId');

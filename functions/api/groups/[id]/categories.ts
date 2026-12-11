@@ -1,4 +1,9 @@
-import { ensureD1Schema, jsonResponse, PagesFunction } from '../../_types';
+import {
+  assertGroupNotArchived,
+  ensureD1Schema,
+  jsonResponse,
+  PagesFunction,
+} from '../../_types';
 
 export const onRequestGet: PagesFunction<{ id: string }> = async ({
   env,
@@ -52,6 +57,8 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
     await ensureD1Schema(env.DB);
 
     const groupId = params.id;
+    const lockedResponse = await assertGroupNotArchived(env.DB, groupId);
+    if (lockedResponse) return lockedResponse;
     const body = (await request.json()) as {
       category: {
         id: string;
@@ -146,6 +153,8 @@ export const onRequestPut: PagesFunction<{ id: string }> = async ({
     await ensureD1Schema(env.DB);
 
     const groupId = params.id;
+    const lockedResponse = await assertGroupNotArchived(env.DB, groupId);
+    if (lockedResponse) return lockedResponse;
     const body = (await request.json()) as {
       category: {
         id: string;
@@ -253,6 +262,8 @@ export const onRequestDelete: PagesFunction<{ id: string }> = async ({
     await ensureD1Schema(env.DB);
 
     const groupId = params.id;
+    const lockedResponse = await assertGroupNotArchived(env.DB, groupId);
+    if (lockedResponse) return lockedResponse;
     const url = new URL(request.url);
     const categoryId = url.searchParams.get('categoryId');
 

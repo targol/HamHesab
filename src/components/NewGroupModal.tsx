@@ -99,12 +99,10 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
       joinedAt: nowIso,
     }));
 
-    // Silently default type to 'trip' to preserve Cloudflare D1 CHECK (type IN ('trip', 'household'))
     const newGroup: Group = {
       id: groupId,
       inviteCode: generateInviteCode(),
       name: trimmedGroupName,
-      type: 'trip',
       baseCurrency,
       permissionMode: 'open',
       defaultSplitMethod: 'shares',

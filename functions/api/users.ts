@@ -14,8 +14,18 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
     }
 
     const row = await env.DB.prepare(
-      `SELECT user_id, display_name, tag, avatar_color, muted_group_ids, browser_notifications_enabled, created_at
-       FROM users WHERE user_id = ?`
+      `SELECT
+         u.user_id,
+         u.display_name,
+         u.tag,
+         u.avatar_color,
+         u.muted_group_ids,
+         u.browser_notifications_enabled,
+         u.created_at,
+         c.identifier AS login_identifier
+       FROM users u
+       LEFT JOIN user_credentials c ON c.user_id = u.user_id
+       WHERE u.user_id = ?`
     )
       .bind(userId)
       .first();
@@ -33,6 +43,7 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
         mutedGroupIds: JSON.parse(String(row.muted_group_ids || '[]')),
         browserNotificationsEnabled: Boolean(row.browser_notifications_enabled),
         createdAt: row.created_at,
+        loginIdentifier: row.login_identifier || undefined,
       },
     });
   } catch (err) {

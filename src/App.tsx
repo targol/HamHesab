@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Archive,
-  ArchiveRestore,
   ArrowLeftRight,
   ArrowRight,
   Bell,
+  ChevronDown,
   ChevronLeft,
   Edit3,
   KeyRound,
@@ -16,6 +16,7 @@ import {
   Search,
   Settings,
   Trash2,
+  Unlock,
   Users,
 } from 'lucide-react';
 import {
@@ -109,9 +110,7 @@ export default function App() {
     storageService.loadLocalDatabaseSync()
   );
   const [activeTab, setActiveTab] = useState<ActiveTab>('transactions');
-  const [groupScopeTab, setGroupScopeTab] = useState<'active' | 'archived'>(
-    'active'
-  );
+  const [isArchivedAccordionOpen, setIsArchivedAccordionOpen] = useState(false);
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
       return localStorage.getItem('hamhesab_theme') === 'dark';
@@ -158,15 +157,57 @@ export default function App() {
     }
   }, [isDark]);
 
-  // Initial load + URL ?invite=CODE (&g=TOKEN) detection
+  // Initial load + URL ?link=CODE (cross-device login) & ?invite=CODE (&g=TOKEN) detection
   useEffect(() => {
-    storageService.loadDatabase().then((loaded) => {
+    const params = new URLSearchParams(window.location.search);
+    const linkCodeParam = params.get('link')?.trim() || '';
+
+    if (linkCodeParam) {
+      // Strip one-time link code from URL immediately so it does not stay in browser history
+      params.delete('link');
+      const nextSearch = params.toString();
+      const cleanUrl = `${window.location.pathname}${
+        nextSearch ? `?${nextSearch}` : ''
+      }${window.location.hash}`;
+      window.history.replaceState({}, '', cleanUrl);
+    }
+
+    const bootstrap = async () => {
+      if (linkCodeParam) {
+        const res = await storageService.redeemDeviceLinkCode(linkCodeParam);
+        if (res.ok && res.mode === 'd1' && res.data?.user) {
+          const linkedUser = res.data.user;
+          const clean = storageService.clearLocalSession();
+          const switched: AppDatabase = {
+            ...clean,
+            users: [linkedUser],
+            currentUserId: linkedUser.userId,
+            hasCompletedOnboarding: true,
+          };
+          await storageService.saveDatabase(switched);
+          const synced = await storageService.loadDatabase();
+          setDb(synced);
+          setIsProfileModalOpen(false);
+          setToastInfo({
+            text: `ورود به پروفایل «${linkedUser.displayName}» انجام شد.`,
+          });
+          setTimeout(() => setToastInfo(null), 4000);
+          return;
+        } else if (res.error) {
+          setToastInfo({ text: res.error, isError: true });
+          setTimeout(() => setToastInfo(null), 4000);
+        }
+      }
+
+      const loaded = await storageService.loadDatabase();
       setDb(loaded);
       const { inviteCode: code, embeddedGroupToken: groupToken } =
         parseInviteInput(window.location.href);
-      const params = new URLSearchParams(window.location.search);
+      const currentParams = new URLSearchParams(window.location.search);
       const hasInviteParam =
-        params.has('invite') || params.has('code') || params.has('g');
+        currentParams.has('invite') ||
+        currentParams.has('code') ||
+        currentParams.has('g');
       if (hasInviteParam && code) {
         setUrlInviteCode(code);
         if (groupToken) {
@@ -176,7 +217,9 @@ export default function App() {
           setIsJoinInviteModalOpen(true);
         }
       }
-    });
+    };
+
+    bootstrap();
   }, []);
 
   const showToast = (text: string, isError = false) => {
@@ -322,9 +365,6 @@ export default function App() {
     [allUserGroups]
   );
 
-  const scopedGroups =
-    groupScopeTab === 'archived' ? archivedUserGroups : activeUserGroups;
-
   // A group is active ONLY when explicitly selected via db.selectedGroupId
   const currentGroup: Group | undefined = useMemo(() => {
     if (!db?.selectedGroupId) return undefined;
@@ -402,7 +442,6 @@ export default function App() {
       return {
         balances: [],
         totalGroupExpenseBase: 0,
-        totalGroupIncomeBase: 0,
         myTotalShareBase: 0,
       };
     }
@@ -461,56 +500,81 @@ export default function App() {
     timestamp: new Date().toISOString(),
   });
 
-  // Save or Restore User Profile
+  // Save, Login, or Restore User Profile
   const handleSaveUserProfile = async (
     updatedUser: UserProfile,
     isRestored = false
   ) => {
-    const exists = db.users.some((u) => u.userId === updatedUser.userId);
-    const nextUsers = exists
-      ? db.users.map((u) =>
-          u.userId === updatedUser.userId ? updatedUser : u
-        )
-      : [...db.users, updatedUser];
+    const isSwitchingAccount =
+      isRestored && db.currentUserId && db.currentUserId !== updatedUser.userId;
 
-    const nextGroups = db.groups.map((g) => ({
+    let resolvedUser = updatedUser;
+    if (isRestored) {
+      const cloudProfile = await storageService.fetchUserProfileFromCloud(
+        updatedUser.userId
+      );
+      if (cloudProfile) {
+        resolvedUser = { ...updatedUser, ...cloudProfile };
+      }
+    }
+
+    const baseDb = isSwitchingAccount ? storageService.clearLocalSession() : db;
+    const exists = baseDb.users.some((u) => u.userId === resolvedUser.userId);
+    const nextUsers = exists
+      ? baseDb.users.map((u) =>
+          u.userId === resolvedUser.userId ? resolvedUser : u
+        )
+      : [...baseDb.users, resolvedUser];
+
+    const nextGroups = baseDb.groups.map((g) => ({
       ...g,
       members: g.members.map((m) =>
-        m.linkedUserId === updatedUser.userId
+        m.linkedUserId === resolvedUser.userId
           ? {
               ...m,
-              name: updatedUser.displayName,
-              avatarColor: updatedUser.avatarColor,
-              linkedUserTag: updatedUser.tag,
+              name: resolvedUser.displayName,
+              avatarColor: resolvedUser.avatarColor,
+              linkedUserTag: resolvedUser.tag,
             }
           : m
       ),
     }));
 
     const nextDb: AppDatabase = {
-      ...db,
+      ...baseDb,
       users: nextUsers,
-      currentUserId: updatedUser.userId,
+      currentUserId: resolvedUser.userId,
       hasCompletedOnboarding: true,
       groups: nextGroups,
     };
 
     await persistDb(nextDb);
-    const syncRes = await storageService.syncUserProfile(updatedUser);
 
     if (isRestored) {
+      await storageService.syncUserProfile(resolvedUser);
       const synced = await storageService.loadDatabase();
       setDb(synced);
-      showToast(`پروفایل «${updatedUser.displayName}» با موفقیت بازیابی شد.`);
-    } else if (!syncRes.ok && syncRes.error) {
-      showToast(syncRes.error, true);
+      showToast(`ورود به پروفایل «${resolvedUser.displayName}» انجام شد.`);
     } else {
-      showToast(`پروفایل «${updatedUser.displayName}» ذخیره شد.`);
+      const syncRes = await storageService.syncUserProfile(resolvedUser);
+      if (!syncRes.ok && syncRes.error) {
+        showToast(syncRes.error, true);
+      } else {
+        showToast(`پروفایل «${resolvedUser.displayName}» ذخیره شد.`);
+      }
     }
 
     if (urlInviteCode) {
       setIsJoinInviteModalOpen(true);
     }
+  };
+
+  const handleSignOutProfile = () => {
+    const clean = storageService.clearLocalSession();
+    setDb(clean);
+    setActiveTab('transactions');
+    setIsProfileModalOpen(false);
+    showToast('از پروفایل خارج شدید.');
   };
 
   // Create New Group
@@ -530,7 +594,6 @@ export default function App() {
       timestamp: new Date().toISOString(),
     };
 
-    setGroupScopeTab('active');
     setActiveTab('transactions');
     setIsNewGroupModalOpen(false);
 
@@ -595,7 +658,6 @@ export default function App() {
       (m) => m.linkedUserId === currentUser.userId
     );
     if (alreadyLinkedSlot) {
-      setGroupScopeTab(targetGroup.isArchived ? 'archived' : 'active');
       setActiveTab('transactions');
       await persistDb({ ...db, selectedGroupId: targetGroup.id });
       showToast(`وارد گروه «${targetGroup.name}» شدید.`);
@@ -670,7 +732,6 @@ export default function App() {
       ? db.groups.map((g) => (g.id === updatedGroup.id ? updatedGroup : g))
       : [updatedGroup, ...db.groups];
 
-    setGroupScopeTab(updatedGroup.isArchived ? 'archived' : 'active');
     setActiveTab('transactions');
 
     await persistDb({
@@ -740,14 +801,13 @@ export default function App() {
       log,
       newNotifs
     );
-    setGroupScopeTab(nextArchived ? 'archived' : 'active');
     if (!cloudRes.ok && cloudRes.error) {
       showToast(cloudRes.error, true);
     } else {
       showToast(
         nextArchived
-          ? `گروه «${group.name}» آرشیو شد.`
-          : `گروه «${group.name}» فعال شد.`
+          ? `گروه «${group.name}» آرشیو و قفل شد.`
+          : `قفل گروه «${group.name}» باز شد.`
       );
     }
   };
@@ -1403,8 +1463,16 @@ export default function App() {
 
         {/* Center: Screen Title ONLY */}
         <div className="flex-1 text-center px-2 min-w-0">
-          <h1 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 truncate">
-            {currentGroup ? currentGroup.name : 'هم‌حساب'}
+          <h1 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 truncate flex items-center justify-center gap-1.5">
+            {currentGroup?.isArchived && (
+              <Lock
+                className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0"
+                aria-label="گروه قفل شده"
+              />
+            )}
+            <span className="truncate">
+              {currentGroup ? currentGroup.name : 'هم‌حساب'}
+            </span>
           </h1>
         </div>
 
@@ -1448,67 +1516,37 @@ export default function App() {
              ================================================================== */
           <div className="space-y-5">
             {/* Primary Home Actions: New Group & Join with Invite Code */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setIsNewGroupModalOpen(true)}
-                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 shadow-xs transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <Plus className="w-4 h-4 shrink-0" />
-                  <span>گروه جدید</span>
-                </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setIsNewGroupModalOpen(true)}
+                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold flex items-center gap-1.5 shadow-xs transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <Plus className="w-4 h-4 shrink-0" />
+                <span>گروه جدید</span>
+              </button>
 
-                <button
-                  type="button"
-                  onClick={() => setIsJoinInviteModalOpen(true)}
-                  className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-stone-100 dark:hover:bg-slate-800 border border-stone-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
-                >
-                  <KeyRound className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-                  <span>کد دعوت</span>
-                </button>
-              </div>
-
-              {archivedUserGroups.length > 0 && (
-                <div className="flex items-center gap-1 p-1 bg-stone-200/70 dark:bg-slate-800 rounded-xl">
-                  <button
-                    type="button"
-                    onClick={() => setGroupScopeTab('active')}
-                    className={`min-h-[32px] px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                      groupScopeTab === 'active'
-                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    فعال ({activeUserGroups.length})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setGroupScopeTab('archived')}
-                    className={`min-h-[32px] px-3 py-1 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap cursor-pointer ${
-                      groupScopeTab === 'archived'
-                        ? 'bg-white dark:bg-slate-900 text-amber-700 dark:text-amber-400 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400'
-                    }`}
-                  >
-                    آرشیو ({archivedUserGroups.length})
-                  </button>
-                </div>
-              )}
+              <button
+                type="button"
+                onClick={() => setIsJoinInviteModalOpen(true)}
+                className="min-h-[42px] px-3.5 py-2 rounded-xl bg-white dark:bg-slate-900 hover:bg-stone-100 dark:hover:bg-slate-800 border border-stone-200 dark:border-slate-800 text-slate-800 dark:text-slate-200 text-xs sm:text-sm font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <KeyRound className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                <span>کد دعوت</span>
+              </button>
             </div>
 
-            {scopedGroups.length === 0 ? (
+            {/* Active Groups List */}
+            {activeUserGroups.length === 0 ? (
               <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 py-12 px-6 text-center space-y-2.5 my-4">
                 <Users className="w-10 h-10 text-teal-600 dark:text-teal-400 mx-auto opacity-85" />
                 <div className="text-sm font-bold text-slate-800 dark:text-slate-200">
-                  {groupScopeTab === 'archived'
-                    ? 'گروه آرشیوشده‌ای نیست'
-                    : 'هنوز گروهی ندارید'}
+                  هنوز گروه فعالی ندارید
                 </div>
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {scopedGroups.map((g) => {
+                {activeUserGroups.map((g) => {
                   const groupTxCount = db.transactions.filter(
                     (t) => t.groupId === g.id && !t.isDeleted
                   ).length;
@@ -1521,22 +1559,15 @@ export default function App() {
                         setActiveTab('transactions');
                         persistDb({ ...db, selectedGroupId: g.id });
                       }}
-                      className="w-full text-right bg-white dark:bg-slate-900 hover:border-teal-500/60 dark:hover:border-teal-500/50 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-5 flex items-center justify-between gap-3 transition-all shadow-2xs hover:shadow-sm"
+                      className="w-full text-right bg-white dark:bg-slate-900 hover:border-teal-500/60 dark:hover:border-teal-500/50 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-5 flex items-center justify-between gap-3 transition-all shadow-2xs hover:shadow-sm cursor-pointer"
                     >
                       <div className="flex items-center gap-3.5 min-w-0">
                         <div className="w-11 h-11 rounded-2xl bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
                           <Users className="w-5 h-5" />
                         </div>
                         <div className="min-w-0 space-y-1">
-                          <div className="flex items-center gap-2">
-                            <span className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-slate-100 truncate">
-                              {g.name}
-                            </span>
-                            {g.isArchived && (
-                              <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">
-                                (آرشیو)
-                              </span>
-                            )}
+                          <div className="font-extrabold text-sm sm:text-base text-slate-900 dark:text-slate-100 truncate">
+                            {g.name}
                           </div>
                           <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2">
                             <span>{g.members.length} عضو</span>
@@ -1554,27 +1585,90 @@ export default function App() {
                 })}
               </div>
             )}
+
+            {/* Collapsible Minimalist Archived Groups Accordion */}
+            {archivedUserGroups.length > 0 && (
+              <div className="pt-2 border-t border-stone-200/80 dark:border-slate-800 space-y-3">
+                <button
+                  type="button"
+                  onClick={() => setIsArchivedAccordionOpen((prev) => !prev)}
+                  aria-expanded={isArchivedAccordionOpen}
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-stone-100/80 dark:bg-slate-900 hover:bg-stone-200/60 dark:hover:bg-slate-800/80 border border-stone-200/80 dark:border-slate-800 flex items-center justify-between gap-2 text-xs sm:text-sm font-bold text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Archive className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                    <span>گروه‌های آرشیوشده ({archivedUserGroups.length})</span>
+                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 text-slate-400 transition-transform duration-200 shrink-0 ${
+                      isArchivedAccordionOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {isArchivedAccordionOpen && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {archivedUserGroups.map((g) => {
+                      const groupTxCount = db.transactions.filter(
+                        (t) => t.groupId === g.id && !t.isDeleted
+                      ).length;
+
+                      return (
+                        <button
+                          key={g.id}
+                          type="button"
+                          onClick={() => {
+                            setActiveTab('transactions');
+                            persistDb({ ...db, selectedGroupId: g.id });
+                          }}
+                          className="w-full text-right bg-white/80 dark:bg-slate-900/70 hover:border-amber-400/70 dark:hover:border-amber-600/60 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 flex items-center justify-between gap-3 transition-all cursor-pointer"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-400 flex items-center justify-center shrink-0">
+                              <Lock className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="font-bold text-sm text-slate-800 dark:text-slate-200 truncate">
+                                {g.name}
+                              </div>
+                              <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-2">
+                                <span>{g.members.length} عضو</span>
+                                <span>·</span>
+                                <span>{groupTxCount} تراکنش</span>
+                                <span>·</span>
+                                <span>{g.baseCurrency}</span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <ChevronLeft className="w-4 h-4 text-slate-400 shrink-0" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         ) : (
           /* ==================================================================
              ACTIVE GROUP WORKSPACE (Controlled exclusively by the single bottom bar)
              ================================================================== */
           <>
-            {/* Read-Only Archived Notice */}
+            {/* Read-Only Archived & Locked Notice */}
             {currentGroup.isArchived && (
-              <div className="px-3.5 py-2.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-xs text-amber-900 dark:text-amber-300 font-semibold min-w-0">
-                  <Archive className="w-4 h-4 shrink-0" />
-                  <span className="truncate">آرشیو (فقط‌خواندنی)</span>
+              <div className="px-3.5 py-2.5 rounded-2xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs text-amber-900 dark:text-amber-300 font-bold min-w-0">
+                  <Lock className="w-4 h-4 shrink-0" />
+                  <span className="truncate">قفل‌شده · فقط‌خواندنی</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => handleToggleArchiveGroup(currentGroup)}
-                  className="w-9 h-9 rounded-xl bg-amber-600 hover:bg-amber-700 text-white flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-                  aria-label="خروج از آرشیو"
-                  title="خروج از آرشیو"
+                  className="min-h-[36px] px-3 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors cursor-pointer"
                 >
-                  <ArchiveRestore className="w-4 h-4" />
+                  <Unlock className="w-3.5 h-3.5 shrink-0" />
+                  <span>خروج از آرشیو و باز کردن قفل</span>
                 </button>
               </div>
             )}
@@ -1766,7 +1860,7 @@ export default function App() {
                                   </span>
                                 </div>
 
-                                <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                                <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500 dark:text-slate-400">
                                   {tx.type === 'transfer' ? (
                                     <span className="truncate">
                                       از{' '}
@@ -1797,13 +1891,38 @@ export default function App() {
                                           ).nameFa
                                         }
                                       </span>
-                                      <span aria-hidden="true">·</span>
-                                      <span className="truncate">
-                                        پرداخت: {payerNames}
-                                      </span>
+                                      {tx.splitMethod === 'itemized' &&
+                                        tx.itemizedData &&
+                                        tx.itemizedData.items.length > 0 && (
+                                          <>
+                                            <span aria-hidden="true">·</span>
+                                            <span className="text-teal-700 dark:text-teal-400 font-medium tabular-nums">
+                                              فاکتور ({tx.itemizedData.items.length}{' '}
+                                              آیتم)
+                                            </span>
+                                          </>
+                                        )}
+                                      {tx.payers.length <= 1 && (
+                                        <>
+                                          <span aria-hidden="true">·</span>
+                                          <span className="truncate">
+                                            پرداخت: {payerNames}
+                                          </span>
+                                        </>
+                                      )}
                                     </>
                                   )}
                                 </div>
+
+                                {tx.type === 'expense' &&
+                                  tx.payers.length > 1 && (
+                                    <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed tabular-nums">
+                                      پرداخت:{' '}
+                                      <span className="text-slate-700 dark:text-slate-300 font-medium">
+                                        {payerNames}
+                                      </span>
+                                    </div>
+                                  )}
 
                                 {tx.note && (
                                   <p className="text-xs text-slate-400 dark:text-slate-500 truncate">
@@ -2107,10 +2226,6 @@ export default function App() {
             currentGroup={currentGroup}
             notifications={myNotifications}
             onSelectNotification={async (notif) => {
-              const targetGrp = db.groups.find((g) => g.id === notif.groupId);
-              if (targetGrp) {
-                setGroupScopeTab(targetGrp.isArchived ? 'archived' : 'active');
-              }
               const nextNotifs = (db.notifications || []).map((n) =>
                 n.id === notif.id ? { ...n, isRead: true } : n
               );
@@ -2148,7 +2263,7 @@ export default function App() {
         </>
       )}
 
-      {/* Profile & App Settings Modal (Includes PWA Install Button & Theme Toggle) */}
+      {/* Profile & App Settings Modal (Includes Cross-Device Login & Theme Toggle) */}
       <ProfileAndOnboardingModal
         isOpen={needsInitialOnboarding || isProfileModalOpen}
         isInitialOnboarding={needsInitialOnboarding}
@@ -2157,6 +2272,7 @@ export default function App() {
         onToggleTheme={() => setIsDark((prev) => !prev)}
         onClose={() => setIsProfileModalOpen(false)}
         onSaveProfile={handleSaveUserProfile}
+        onSignOut={handleSignOutProfile}
       />
     </div>
   );

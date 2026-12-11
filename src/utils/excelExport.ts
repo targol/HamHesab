@@ -16,12 +16,12 @@ const SPLIT_METHOD_LABELS: Record<string, string> = {
   exact: 'مبلغ دقیق',
   percentage: 'درصدی',
   shares: 'سهامی (ضریب)',
+  itemized: 'آیتمی (فاکتور)',
 };
 
 const TX_TYPE_LABELS: Record<string, string> = {
   expense: 'هزینه گروهی',
   transfer: 'انتقال / تسویه',
-  income: 'درآمد / بازگشت وجه',
 };
 
 /**

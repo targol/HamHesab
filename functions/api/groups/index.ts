@@ -42,7 +42,6 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
           inviteCode: String(groupRow.invite_code || ''),
           name: groupRow.name,
           description: groupRow.description || undefined,
-          type: groupRow.type,
           baseCurrency: groupRow.base_currency,
           permissionMode: groupRow.permission_mode,
           defaultSplitMethod: groupRow.default_split_method,
@@ -105,7 +104,9 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
           env.DB.prepare(`SELECT * FROM categories WHERE group_id = ? ORDER BY created_at ASC`)
             .bind(groupId)
             .all(),
-          env.DB.prepare(`SELECT * FROM expenses WHERE group_id = ? ORDER BY created_at DESC`)
+          env.DB.prepare(
+            `SELECT * FROM expenses WHERE group_id = ? AND type IN ('expense', 'transfer') ORDER BY created_at DESC`
+          )
             .bind(groupId)
             .all(),
           env.DB.prepare(`SELECT * FROM expense_splits WHERE group_id = ?`).bind(groupId).all(),
@@ -140,14 +141,13 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
       const ensuredInviteCode =
         gRow.invite_code && String(gRow.invite_code).trim()
           ? String(gRow.invite_code).trim()
-          : `${String(gRow.type) === 'household' ? 'HOME' : 'TRIP'}-${groupId.slice(-4).toUpperCase()}`;
+          : `HAM-${groupId.slice(-4).toUpperCase()}`;
 
       groups.push({
         id: groupId,
         inviteCode: ensuredInviteCode,
         name: String(gRow.name),
         description: gRow.description ? String(gRow.description) : undefined,
-        type: String(gRow.type),
         baseCurrency: String(gRow.base_currency),
         permissionMode: String(gRow.permission_mode),
         defaultSplitMethod: String(gRow.default_split_method),
@@ -186,6 +186,45 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
 
       for (const e of expensesRes.results) {
         const expId = String(e.id);
+        let parsedPayers: Array<{ memberId: string; amount: number }> = [];
+        try {
+          const rawPayers = e.payers_json
+            ? JSON.parse(String(e.payers_json))
+            : [];
+          if (Array.isArray(rawPayers)) {
+            parsedPayers = rawPayers.filter(
+              (p): p is { memberId: string; amount: number } =>
+                Boolean(p) &&
+                typeof p === 'object' &&
+                typeof p.memberId === 'string' &&
+                Number.isFinite(Number(p.amount))
+            ).map((p) => ({
+              memberId: p.memberId,
+              amount: Number(p.amount),
+            }));
+          }
+        } catch {
+          parsedPayers = [];
+        }
+        // Backward compatibility if a legacy row has paid_by without payers_json
+        if (parsedPayers.length === 0 && e.paid_by) {
+          parsedPayers = [
+            { memberId: String(e.paid_by), amount: Number(e.amount || 0) },
+          ];
+        }
+
+        let parsedItemizedData: unknown = undefined;
+        if (e.items_json) {
+          try {
+            const parsed = JSON.parse(String(e.items_json));
+            if (parsed && typeof parsed === 'object') {
+              parsedItemizedData = parsed;
+            }
+          } catch {
+            parsedItemizedData = undefined;
+          }
+        }
+
         allTransactions.push({
           id: expId,
           groupId,
@@ -198,9 +237,10 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
           baseAmount: Number(e.base_amount),
           date: String(e.date),
           persianMonthKey: e.persian_month_key ? String(e.persian_month_key) : undefined,
-          payers: JSON.parse(String(e.payers_json || '[]')),
+          payers: parsedPayers,
           splitMethod: String(e.split_method),
           splits: splitsByExpense.get(expId) || [],
+          itemizedData: parsedItemizedData,
           note: e.note ? String(e.note) : undefined,
           createdByMemberId: String(e.created_by_member_id),
           createdByUserId: e.created_by_user_id ? String(e.created_by_user_id) : undefined,
@@ -294,7 +334,6 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         inviteCode: string;
         name: string;
         description?: string;
-        type: string;
         baseCurrency: string;
         permissionMode: string;
         defaultSplitMethod: string;
@@ -377,7 +416,6 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
       );
     }
 
-    const safeType = g.type === 'household' ? 'household' : 'trip';
     const safeBaseCurrency = (g.baseCurrency || 'IRT').trim().toUpperCase();
     const allowedSplitMethods = new Set(['equal', 'exact', 'percentage', 'shares']);
     const safeSplitMethod = allowedSplitMethods.has(String(g.defaultSplitMethod))
@@ -386,13 +424,12 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
 
     statements.push(
       env.DB.prepare(
-        `INSERT INTO groups (id, invite_code, name, description, type, base_currency, permission_mode, default_split_method, creator_user_id, is_archived, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO groups (id, invite_code, name, description, base_currency, permission_mode, default_split_method, creator_user_id, is_archived, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET
            invite_code = excluded.invite_code,
            name = excluded.name,
            description = excluded.description,
-           type = excluded.type,
            base_currency = excluded.base_currency,
            permission_mode = excluded.permission_mode,
            default_split_method = excluded.default_split_method`
@@ -401,7 +438,6 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         g.inviteCode,
         g.name,
         g.description || null,
-        safeType,
         safeBaseCurrency,
         g.permissionMode || 'open',
         safeSplitMethod,
@@ -566,6 +602,26 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
     };
 
     const g = body.group;
+
+    // Enforce server-side read-only lock: block mutations to archived groups unless explicitly unlocking (`isArchived === false`)
+    const existingGroupRow = await env.DB.prepare(
+      `SELECT is_archived FROM groups WHERE id = ?`
+    )
+      .bind(g.id)
+      .first<{ is_archived?: number | null }>();
+    const currentlyArchived = Number(existingGroupRow?.is_archived || 0) === 1;
+    const wantsArchived = Boolean(g.isArchived);
+    if (currentlyArchived && wantsArchived) {
+      return jsonResponse(
+        {
+          ok: false,
+          error:
+            'این گروه آرشیو و قفل شده است؛ برای ویرایش ابتدا قفل گروه را باز کنید.',
+        },
+        403
+      );
+    }
+
     const allowedSplitMethods = new Set(['equal', 'exact', 'percentage', 'shares']);
     const safeSplitMethod = allowedSplitMethods.has(String(g.defaultSplitMethod))
       ? String(g.defaultSplitMethod)

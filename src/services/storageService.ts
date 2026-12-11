@@ -52,31 +52,42 @@ export function migrateLocalStorage(rawParsed: Partial<AppDatabase>): AppDatabas
     : [];
 
   const groups: Group[] = Array.isArray(rawParsed.groups)
-    ? rawParsed.groups.map((g) => ({
-        ...g,
-        inviteCode: g.inviteCode || generateInviteCode('HAM'),
-        createdAt: g.createdAt || now,
-        members: Array.isArray(g.members)
-          ? g.members.map((m) => ({
-              ...m,
-              joinedAt: m.joinedAt || (m.linkedUserId ? g.createdAt || now : undefined),
-            }))
-          : [],
-        customCategories:
-          Array.isArray(g.customCategories) && g.customCategories.length > 0
-            ? g.customCategories
-            : getDefaultGroupCategories(g.id),
-      }))
+    ? rawParsed.groups.map((rawGroup) => {
+        const { type: _legacyType, ...g } = rawGroup as Group & {
+          type?: unknown;
+        };
+        void _legacyType;
+        return {
+          ...g,
+          inviteCode: g.inviteCode || generateInviteCode('HAM'),
+          createdAt: g.createdAt || now,
+          members: Array.isArray(g.members)
+            ? g.members.map((m) => ({
+                ...m,
+                joinedAt:
+                  m.joinedAt || (m.linkedUserId ? g.createdAt || now : undefined),
+              }))
+            : [],
+          customCategories:
+            Array.isArray(g.customCategories) && g.customCategories.length > 0
+              ? g.customCategories
+              : getDefaultGroupCategories(g.id),
+        };
+      })
     : [];
 
   const transactions: Transaction[] = Array.isArray(rawParsed.transactions)
-    ? rawParsed.transactions.map((t) => ({
-        ...t,
-        date: t.date || (t.createdAt ? t.createdAt.slice(0, 10) : now.slice(0, 10)),
-        createdAt: t.createdAt || now,
-        persianMonthKey:
-          t.persianMonthKey || dateToPersianMonthKey(t.date || t.createdAt || now),
-      }))
+    ? rawParsed.transactions
+        .filter((t) => t.type === 'expense' || t.type === 'transfer')
+        .map((t) => ({
+          ...t,
+          date:
+            t.date || (t.createdAt ? t.createdAt.slice(0, 10) : now.slice(0, 10)),
+          createdAt: t.createdAt || now,
+          persianMonthKey:
+            t.persianMonthKey ||
+            dateToPersianMonthKey(t.date || t.createdAt || now),
+        }))
     : [];
 
   return {
@@ -108,6 +119,24 @@ export interface IStorageService {
   loadDatabase(): Promise<AppDatabase>;
   saveDatabase(db: AppDatabase): Promise<void>;
   syncUserProfile(user: UserProfile): Promise<CloudSyncResult>;
+  fetchUserProfileFromCloud(userId: string): Promise<UserProfile | null>;
+  setUserCredentials(
+    user: UserProfile,
+    identifier: string,
+    password: string,
+    currentPassword?: string
+  ): Promise<CloudSyncResult<{ ok: boolean; loginIdentifier: string }>>;
+  loginWithCredentials(
+    identifier: string,
+    password: string
+  ): Promise<CloudSyncResult<{ ok: boolean; user: UserProfile }>>;
+  createDeviceLinkCode(
+    user: UserProfile
+  ): Promise<CloudSyncResult<{ ok: boolean; code: string; expiresAt: string }>>;
+  redeemDeviceLinkCode(
+    code: string
+  ): Promise<CloudSyncResult<{ ok: boolean; user: UserProfile }>>;
+  clearLocalSession(): AppDatabase;
   lookupGroupByInviteCode(inviteCode: string): Promise<Group | null>;
   createGroupInCloud(
     group: Group,
@@ -266,7 +295,7 @@ class SmartCloudflareD1StorageService implements IStorageService {
       return local;
     }
 
-    const [groupsRes, notifsRes] = await Promise.all([
+    const [groupsRes, notifsRes, userRes] = await Promise.all([
       this.apiRequest<{
         groups: Group[];
         transactions: Transaction[];
@@ -276,7 +305,23 @@ class SmartCloudflareD1StorageService implements IStorageService {
       this.apiRequest<{ notifications: AppNotification[] }>(
         `/api/notifications?userId=${encodeURIComponent(local.currentUserId)}`
       ),
+      this.apiRequest<{ user: UserProfile | null }>(
+        `/api/users?userId=${encodeURIComponent(local.currentUserId)}`
+      ),
     ]);
+
+    const syncedUsers = (() => {
+      if (userRes.ok && userRes.mode === 'd1' && userRes.data?.user) {
+        const cloudUser = userRes.data.user;
+        const exists = local.users.some((u) => u.userId === cloudUser.userId);
+        return exists
+          ? local.users.map((u) =>
+              u.userId === cloudUser.userId ? { ...u, ...cloudUser } : u
+            )
+          : [...local.users, cloudUser];
+      }
+      return local.users;
+    })();
 
     if (
       groupsRes.ok &&
@@ -298,14 +343,21 @@ class SmartCloudflareD1StorageService implements IStorageService {
       });
       const cloudGroupIds = new Set(cloudGroups.map((g) => g.id));
 
+      // Keep only unsynced local groups belonging to the currently active user
+      const belongsToCurrentUser = (g: Group) =>
+        g.creatorUserId === local.currentUserId ||
+        g.members.some((m) => m.linkedUserId === local.currentUserId);
+
       const unsyncedLocalGroups = local.groups.filter(
-        (lg) => !cloudGroupIds.has(lg.id)
+        (lg) => !cloudGroupIds.has(lg.id) && belongsToCurrentUser(lg)
       );
       const mergedGroups = [...unsyncedLocalGroups, ...cloudGroups];
 
-      const currentUser = local.users.find((u) => u.userId === local.currentUserId);
-      if (currentUser && local.groups.length > 0) {
-        for (const lg of local.groups) {
+      const currentUser = syncedUsers.find(
+        (u) => u.userId === local.currentUserId
+      );
+      if (currentUser && unsyncedLocalGroups.length > 0) {
+        for (const lg of unsyncedLocalGroups) {
           this.apiRequest('/api/groups', {
             method: 'POST',
             body: JSON.stringify({ creator: currentUser, group: lg }),
@@ -324,11 +376,14 @@ class SmartCloudflareD1StorageService implements IStorageService {
       const cloudLogs = groupsRes.data.activityLogs || [];
       const cloudLogIds = new Set(cloudLogs.map((l) => l.id));
       const unsyncedLocalLogs = local.activityLogs.filter(
-        (ll) => !cloudLogIds.has(ll.id)
+        (ll) =>
+          !cloudLogIds.has(ll.id) &&
+          unsyncedLocalGroups.some((g) => g.id === ll.groupId)
       );
 
       const merged = migrateLocalStorage({
         ...local,
+        users: syncedUsers,
         groups: mergedGroups,
         transactions: [...unsyncedLocalTxs, ...cloudTxs],
         recurringTemplates:
@@ -345,6 +400,12 @@ class SmartCloudflareD1StorageService implements IStorageService {
       return merged;
     }
 
+    if (syncedUsers !== local.users) {
+      const updatedLocal = { ...local, users: syncedUsers };
+      this.setLocalDb(updatedLocal);
+      return updatedLocal;
+    }
+
     return local;
   }
 
@@ -357,6 +418,77 @@ class SmartCloudflareD1StorageService implements IStorageService {
       method: 'POST',
       body: JSON.stringify(user),
     });
+  }
+
+  async fetchUserProfileFromCloud(userId: string): Promise<UserProfile | null> {
+    if (!userId) return null;
+    const res = await this.apiRequest<{ user: UserProfile | null }>(
+      `/api/users?userId=${encodeURIComponent(userId)}`
+    );
+    return res.ok && res.mode === 'd1' ? res.data?.user || null : null;
+  }
+
+  async setUserCredentials(
+    user: UserProfile,
+    identifier: string,
+    password: string,
+    currentPassword?: string
+  ): Promise<CloudSyncResult<{ ok: boolean; loginIdentifier: string }>> {
+    return this.apiRequest<{ ok: boolean; loginIdentifier: string }>(
+      '/api/auth/credentials',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          user,
+          identifier,
+          password,
+          currentPassword,
+        }),
+      }
+    );
+  }
+
+  async loginWithCredentials(
+    identifier: string,
+    password: string
+  ): Promise<CloudSyncResult<{ ok: boolean; user: UserProfile }>> {
+    return this.apiRequest<{ ok: boolean; user: UserProfile }>(
+      '/api/auth/login',
+      {
+        method: 'POST',
+        body: JSON.stringify({ identifier, password }),
+      }
+    );
+  }
+
+  async createDeviceLinkCode(
+    user: UserProfile
+  ): Promise<CloudSyncResult<{ ok: boolean; code: string; expiresAt: string }>> {
+    return this.apiRequest<{ ok: boolean; code: string; expiresAt: string }>(
+      '/api/auth/link-code',
+      {
+        method: 'POST',
+        body: JSON.stringify({ user }),
+      }
+    );
+  }
+
+  async redeemDeviceLinkCode(
+    code: string
+  ): Promise<CloudSyncResult<{ ok: boolean; user: UserProfile }>> {
+    return this.apiRequest<{ ok: boolean; user: UserProfile }>(
+      '/api/auth/redeem-link',
+      {
+        method: 'POST',
+        body: JSON.stringify({ code }),
+      }
+    );
+  }
+
+  clearLocalSession(): AppDatabase {
+    const clean = structuredClone(CLEAN_PRODUCTION_DB);
+    this.setLocalDb(clean);
+    return clean;
   }
 
   async lookupGroupByInviteCode(inviteCode: string): Promise<Group | null> {

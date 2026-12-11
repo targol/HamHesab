@@ -1,6 +1,7 @@
 import {
   CategoryId,
   Group,
+  ItemizedReceiptData,
   MemberBalance,
   RecurringExpenseTemplate,
   SplitEntry,
@@ -38,7 +39,6 @@ export function calculateGroupBalances(
 ): {
   balances: MemberBalance[];
   totalGroupExpenseBase: number;
-  totalGroupIncomeBase: number;
   myTotalShareBase: number;
 } {
   const activeTxs = transactions.filter(
@@ -61,7 +61,6 @@ export function calculateGroupBalances(
   }
 
   let totalGroupExpenseBase = 0;
-  let totalGroupIncomeBase = 0;
 
   for (const tx of activeTxs) {
     const rate = tx.exchangeRate || 1;
@@ -69,56 +68,42 @@ export function calculateGroupBalances(
     if (tx.type === 'expense') {
       totalGroupExpenseBase += tx.baseAmount;
 
-      for (const payer of tx.payers) {
+      const payersList = Array.isArray(tx.payers) ? tx.payers : [];
+      for (const payer of payersList) {
         const entry = balanceMap.get(payer.memberId);
-        if (entry) {
+        if (entry && Number.isFinite(payer.amount) && payer.amount > 0) {
           const paidBase = payer.amount * rate;
           entry.totalPaidBase += paidBase;
           entry.netBalanceBase += paidBase;
         }
       }
 
-      for (const split of tx.splits) {
+      const splitsList = Array.isArray(tx.splits) ? tx.splits : [];
+      for (const split of splitsList) {
         const entry = balanceMap.get(split.memberId);
-        if (entry) {
+        if (entry && Number.isFinite(split.amount) && split.amount > 0) {
           const shareBase = split.amount * rate;
           entry.totalShareBase += shareBase;
           entry.netBalanceBase -= shareBase;
         }
       }
     } else if (tx.type === 'transfer') {
-      for (const sender of tx.payers) {
+      const senders = Array.isArray(tx.payers) ? tx.payers : [];
+      for (const sender of senders) {
         const entry = balanceMap.get(sender.memberId);
-        if (entry) {
+        if (entry && Number.isFinite(sender.amount) && sender.amount > 0) {
           const sentBase = sender.amount * rate;
           entry.totalPaidBase += sentBase;
           entry.netBalanceBase += sentBase;
         }
       }
-      for (const receiver of tx.splits) {
+      const receivers = Array.isArray(tx.splits) ? tx.splits : [];
+      for (const receiver of receivers) {
         const entry = balanceMap.get(receiver.memberId);
-        if (entry) {
+        if (entry && Number.isFinite(receiver.amount) && receiver.amount > 0) {
           const receivedBase = receiver.amount * rate;
           entry.totalPaidBase -= receivedBase;
           entry.netBalanceBase -= receivedBase;
-        }
-      }
-    } else if (tx.type === 'income') {
-      totalGroupIncomeBase += tx.baseAmount;
-
-      for (const holder of tx.payers) {
-        const entry = balanceMap.get(holder.memberId);
-        if (entry) {
-          const heldBase = holder.amount * rate;
-          entry.netBalanceBase -= heldBase;
-        }
-      }
-
-      for (const beneficiary of tx.splits) {
-        const entry = balanceMap.get(beneficiary.memberId);
-        if (entry) {
-          const benefitBase = beneficiary.amount * rate;
-          entry.netBalanceBase += benefitBase;
         }
       }
     }
@@ -137,7 +122,6 @@ export function calculateGroupBalances(
   return {
     balances,
     totalGroupExpenseBase: Math.round(totalGroupExpenseBase),
-    totalGroupIncomeBase: Math.round(totalGroupIncomeBase),
     myTotalShareBase,
   };
 }
@@ -492,6 +476,161 @@ export function computeSplitsForAmount(
 }
 
 /**
+ * Computes total amount and exact per-member splits for an itemized restaurant/receipt expense.
+ * - Each line item is divided equally across its selected consumers.
+ * - Optional tax/service (+) or discount (-) is distributed proportionally to each member's subtotal.
+ * - Uses largest-remainder distribution so the sum of member splits matches totalAmount exactly.
+ */
+export function computeItemizedReceiptSplits(
+  data: ItemizedReceiptData,
+  orderedMemberIds: string[]
+): {
+  itemsSubtotal: number;
+  adjustmentDelta: number;
+  totalAmount: number;
+  splits: SplitEntry[];
+  isValid: boolean;
+  errorMessage?: string;
+} {
+  const items = Array.isArray(data.items) ? data.items : [];
+  const memberSubtotalMap = new Map<string, number>();
+
+  let itemsSubtotal = 0;
+  let validItemCount = 0;
+  let hasAmountWithoutConsumers = false;
+
+  for (const item of items) {
+    const amount = Number.isFinite(item.amount) && item.amount > 0 ? item.amount : 0;
+    const consumers = Array.from(
+      new Set(
+        (item.consumerMemberIds || []).filter(
+          (id) => typeof id === 'string' && id.trim().length > 0
+        )
+      )
+    );
+
+    if (amount > 0 && consumers.length === 0) {
+      hasAmountWithoutConsumers = true;
+      continue;
+    }
+
+    if (amount > 0 && consumers.length > 0) {
+      validItemCount += 1;
+      itemsSubtotal += amount;
+      const perConsumer = amount / consumers.length;
+      for (const memberId of consumers) {
+        memberSubtotalMap.set(
+          memberId,
+          (memberSubtotalMap.get(memberId) || 0) + perConsumer
+        );
+      }
+    }
+  }
+
+  if (hasAmountWithoutConsumers) {
+    return {
+      itemsSubtotal,
+      adjustmentDelta: 0,
+      totalAmount: itemsSubtotal,
+      splits: [],
+      isValid: false,
+      errorMessage: 'برای هر آیتم دارای مبلغ، حداقل یک نفر را انتخاب کنید.',
+    };
+  }
+
+  if (validItemCount === 0 || itemsSubtotal <= 0) {
+    return {
+      itemsSubtotal: 0,
+      adjustmentDelta: 0,
+      totalAmount: 0,
+      splits: [],
+      isValid: false,
+      errorMessage: 'حداقل یک آیتم با مبلغ و مصرف‌کننده وارد کنید.',
+    };
+  }
+
+  const adjType = data.adjustmentType || 'none';
+  const adjMode = data.adjustmentMode || 'percent';
+  const rawAdjVal =
+    Number.isFinite(data.adjustmentValue) && data.adjustmentValue > 0
+      ? data.adjustmentValue
+      : 0;
+
+  let adjustmentDelta = 0;
+  if (adjType === 'tax' && rawAdjVal > 0) {
+    adjustmentDelta =
+      adjMode === 'percent' ? (itemsSubtotal * rawAdjVal) / 100 : rawAdjVal;
+  } else if (adjType === 'discount' && rawAdjVal > 0) {
+    if (adjMode === 'percent' && rawAdjVal >= 100) {
+      return {
+        itemsSubtotal,
+        adjustmentDelta: -itemsSubtotal,
+        totalAmount: 0,
+        splits: [],
+        isValid: false,
+        errorMessage: 'درصد تخفیف باید کمتر از ۱۰۰٪ باشد.',
+      };
+    }
+    adjustmentDelta = -(adjMode === 'percent'
+      ? (itemsSubtotal * rawAdjVal) / 100
+      : rawAdjVal);
+  }
+
+  const rawTotal = itemsSubtotal + adjustmentDelta;
+  if (rawTotal <= 0) {
+    return {
+      itemsSubtotal,
+      adjustmentDelta,
+      totalAmount: 0,
+      splits: [],
+      isValid: false,
+      errorMessage: 'مبلغ تخفیف نمی‌تواند بیشتر یا برابر با جمع آیتم‌ها باشد.',
+    };
+  }
+
+  const isIntegerCurrency = rawTotal >= 1000 || itemsSubtotal >= 1000;
+  const roundVal = (v: number) =>
+    isIntegerCurrency ? Math.round(v) : Number(v.toFixed(2));
+
+  const totalAmount = roundVal(rawTotal);
+  const roundedSubtotal = roundVal(itemsSubtotal);
+  const roundedDelta = roundVal(totalAmount - roundedSubtotal);
+
+  // Preserve consistent member ordering
+  const involvedIds: string[] = [];
+  for (const id of orderedMemberIds) {
+    if ((memberSubtotalMap.get(id) || 0) > 0) {
+      involvedIds.push(id);
+    }
+  }
+  for (const id of memberSubtotalMap.keys()) {
+    if (!involvedIds.includes(id) && (memberSubtotalMap.get(id) || 0) > 0) {
+      involvedIds.push(id);
+    }
+  }
+
+  const weights = involvedIds.map((id) => memberSubtotalMap.get(id) || 0);
+  const distributedAmounts = distributeByWeights(
+    totalAmount,
+    weights,
+    isIntegerCurrency
+  );
+
+  const splits: SplitEntry[] = involvedIds.map((id, idx) => ({
+    memberId: id,
+    amount: distributedAmounts[idx] ?? 0,
+  }));
+
+  return {
+    itemsSubtotal: roundedSubtotal,
+    adjustmentDelta: roundedDelta,
+    totalAmount,
+    splits,
+    isValid: true,
+  };
+}
+
+/**
  * Category breakdown for analytics charts (resolves dynamic/edited group categories)
  */
 export function calculateCategoryBreakdown(
@@ -756,41 +895,53 @@ export function buildPersianShareSummaryText(
   settlements: SuggestedSettlement[],
   totalGroupExpenseBase: number
 ): string {
+  const RLM = '\u200F';
   const lines: string[] = [];
-  lines.push(`📊 خلاصه صورت‌حساب گروه «${group.name}»`);
-  lines.push(`━━━━━━━━━━━━━━`);
-  lines.push(`💰 مجموع کل هزینه‌ها: ${formatCurrency(totalGroupExpenseBase, group.baseCurrency)}`);
+  lines.push(`${RLM}📊 خلاصه تسویه گروه «${group.name}»`);
+  lines.push(`${RLM}━━━━━━━━━━━━━━`);
+  lines.push(
+    `${RLM}💰 جمع کل هزینه‌ها: ${formatCurrency(
+      totalGroupExpenseBase,
+      group.baseCurrency
+    )}`
+  );
   lines.push('');
-  lines.push('⚖️ وضعیت تراز اعضا:');
+  lines.push(`${RLM}⚖️ تراز اعضا:`);
   for (const b of balances) {
     if (b.netBalanceBase > 0) {
       lines.push(
-        `🟢 ${b.memberName}: +${formatCurrency(b.netBalanceBase, group.baseCurrency)} (طلبکار)`
+        `${RLM}🟢 ${b.memberName}: +${formatCurrency(
+          b.netBalanceBase,
+          group.baseCurrency
+        )} (طلبکار)`
       );
     } else if (b.netBalanceBase < 0) {
       lines.push(
-        `🔴 ${b.memberName}: -${formatCurrency(Math.abs(b.netBalanceBase), group.baseCurrency)} (بدهکار)`
+        `${RLM}🔴 ${b.memberName}: -${formatCurrency(
+          Math.abs(b.netBalanceBase),
+          group.baseCurrency
+        )} (بدهکار)`
       );
     } else {
-      lines.push(`⚪️ ${b.memberName}: بی‌حساب (۰)`);
+      lines.push(`${RLM}⚪️ ${b.memberName}: تسویه (۰)`);
     }
   }
 
   lines.push('');
-  lines.push('✅ پیشنهاد هوشمند تسویه حساب (کمترین تراکنش):');
+  lines.push(`${RLM}💸 واریزی‌های تسویه:`);
   if (settlements.length === 0) {
-    lines.push('🎉 همه حساب‌ها تسویه شده است!');
+    lines.push(`${RLM}✅ همه حساب‌ها تسویه است.`);
   } else {
-    settlements.forEach((s, i) => {
+    settlements.forEach((s) => {
       lines.push(
-        `${i + 1}. ${s.fromMemberName} ⬅️ به ${s.toMemberName}: ${formatCurrency(
+        `${RLM}• ${s.fromMemberName} ⬅️ ${s.toMemberName}: ${formatCurrency(
           s.amountBase,
           group.baseCurrency
         )}`
       );
     });
   }
-  lines.push(`━━━━━━━━━━━━━━`);
-  lines.push('محاسبه‌شده با اپلیکیشن هم‌حساب');
+  lines.push(`${RLM}━━━━━━━━━━━━━━`);
+  lines.push(`${RLM}محاسبه‌شده با هم‌حساب`);
   return lines.join('\n');
 }

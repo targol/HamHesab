@@ -1,5 +1,3 @@
-export type GroupType = 'trip' | 'household';
-
 export type BuiltInCurrencyCode =
   | 'IRT'
   | 'IRR'
@@ -11,9 +9,14 @@ export type BuiltInCurrencyCode =
 
 export type CurrencyCode = BuiltInCurrencyCode | (string & {});
 
-export type TransactionType = 'expense' | 'transfer' | 'income';
+export type TransactionType = 'expense' | 'transfer';
 
-export type SplitMethod = 'equal' | 'exact' | 'percentage' | 'shares';
+export type SplitMethod =
+  | 'equal'
+  | 'exact'
+  | 'percentage'
+  | 'shares'
+  | 'itemized';
 
 export type DefaultCategoryId =
   | 'food'
@@ -46,6 +49,7 @@ export interface UserProfile {
   mutedGroupIds: string[];  // Per-group mute toggle for notifications
   browserNotificationsEnabled?: boolean;
   createdAt: string;        // Automatic app membership timestamp
+  loginIdentifier?: string; // Optional email/phone/username for cross-device login
 }
 
 export interface Member {
@@ -56,7 +60,7 @@ export interface Member {
   avatarColor?: string;
   isAdmin?: boolean;
   isArchived?: boolean;
-  defaultPercentage?: number; // Used in household mode (e.g. 60, 40)
+  defaultPercentage?: number; // Default split percentage (0..100)
   defaultShares?: number;     // Optional share weight
   joinedAt?: string;          // Automatic timestamp when member joined/claimed slot in group
 }
@@ -82,6 +86,20 @@ export interface SplitEntry {
   shares?: number;
 }
 
+export interface ReceiptItemEntry {
+  id: string;
+  title?: string;
+  amount: number;
+  consumerMemberIds: string[];
+}
+
+export interface ItemizedReceiptData {
+  items: ReceiptItemEntry[];
+  adjustmentType: 'none' | 'tax' | 'discount';
+  adjustmentMode: 'percent' | 'amount';
+  adjustmentValue: number;
+}
+
 export interface Transaction {
   id: string;
   groupId: string;
@@ -97,6 +115,7 @@ export interface Transaction {
   payers: PayerEntry[];
   splitMethod: SplitMethod;
   splits: SplitEntry[];
+  itemizedData?: ItemizedReceiptData;
   note?: string;
   createdByMemberId: string;
   createdByUserId?: string;
@@ -153,7 +172,6 @@ export interface ActivityLogItem {
 
 export type NotificationEventType =
   | 'expense_added'
-  | 'income_added'
   | 'settlement_added'
   | 'transaction_edited'
   | 'transaction_deleted'
@@ -181,7 +199,6 @@ export interface Group {
   inviteCode: string; // Unique shareable invite code (Always visible)
   name: string;
   description?: string;
-  type: GroupType;
   baseCurrency: CurrencyCode;
   permissionMode: PermissionMode;
   members: Member[];

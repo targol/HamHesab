@@ -23,7 +23,6 @@ CREATE TABLE IF NOT EXISTS groups (
   invite_code TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
   description TEXT,
-  type TEXT NOT NULL CHECK (type IN ('trip', 'household')),
   base_currency TEXT NOT NULL DEFAULT 'IRT',
   permission_mode TEXT NOT NULL DEFAULT 'open' CHECK (permission_mode IN ('open', 'restricted')),
   default_split_method TEXT NOT NULL DEFAULT 'equal',
@@ -70,11 +69,11 @@ CREATE TABLE IF NOT EXISTS categories (
 
 CREATE INDEX IF NOT EXISTS idx_categories_group_id ON categories(group_id);
 
--- 5. Expenses / Transactions table (Expenses, Transfers, Shared Income, Soft Delete Trash)
+-- 5. Expenses / Transactions table (Expenses, Settlements/Transfers, Soft Delete Trash)
 CREATE TABLE IF NOT EXISTS expenses (
   id TEXT PRIMARY KEY,
   group_id TEXT NOT NULL,
-  type TEXT NOT NULL CHECK (type IN ('expense', 'transfer', 'income')),
+  type TEXT NOT NULL CHECK (type IN ('expense', 'transfer')),
   title TEXT NOT NULL,
   category TEXT NOT NULL,
   amount REAL NOT NULL,
@@ -85,6 +84,7 @@ CREATE TABLE IF NOT EXISTS expenses (
   persian_month_key TEXT,
   payers_json TEXT NOT NULL, -- JSON array of { memberId, amount }
   split_method TEXT NOT NULL,
+  items_json TEXT, -- Optional JSON for itemized receipt split ({ items, adjustmentType, adjustmentMode, adjustmentValue })
   note TEXT,
   created_by_member_id TEXT NOT NULL,
   created_by_user_id TEXT,
@@ -190,3 +190,23 @@ CREATE TABLE IF NOT EXISTS analytics_counters (
   updated_at TEXT NOT NULL
 );
 
+-- 12. Cross-Device User Login Credentials (PBKDF2-SHA256 hashed password + unique login identifier)
+CREATE TABLE IF NOT EXISTS user_credentials (
+  user_id TEXT PRIMARY KEY,
+  identifier TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  password_salt TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_credentials_identifier ON user_credentials(identifier);
+
+-- 13. Short-Lived Single-Use Device Linking Codes (SHA-256 hashed code, 10-minute TTL)
+CREATE TABLE IF NOT EXISTS device_link_codes (
+  code_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_device_link_codes_expires_at ON device_link_codes(expires_at);

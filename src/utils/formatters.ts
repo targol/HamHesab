@@ -900,7 +900,6 @@ export function decodeGroupInviteToken(token?: string): Group | null {
       id: parsed.i,
       inviteCode: parsed.c.toUpperCase(),
       name: parsed.n,
-      type: 'trip',
       baseCurrency: parsed.b || 'IRT',
       permissionMode: 'open',
       defaultSplitMethod: 'equal',

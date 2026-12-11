@@ -4,12 +4,19 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Download,
+  FileText,
+  Image as ImageIcon,
+  Loader2,
   Scale,
+  Share2,
   Wallet,
+  X,
 } from 'lucide-react';
 import { Group, MemberBalance, SuggestedSettlement } from '../types';
 import { formatCurrency } from '../utils/formatters';
 import { buildPersianShareSummaryText } from '../utils/financeEngine';
+import { renderSettlementSummaryPng } from '../utils/settlementImageExport';
 
 interface BalancesViewProps {
   group: Group;
@@ -26,26 +33,117 @@ export const BalancesView: React.FC<BalancesViewProps> = ({
   totalGroupExpenseBase,
   onMarkSettlementPaid,
 }) => {
-  const [copiedSummary, setCopiedSummary] = useState(false);
+  const [isShareSheetOpen, setIsShareSheetOpen] = useState(false);
+  const [shareFeedback, setShareFeedback] = useState('');
+  const [isGeneratingImage, setIsGeneratingImage] = useState(false);
 
   const maxAbsBalance = Math.max(
     1,
     ...balances.map((b) => Math.abs(b.netBalanceBase))
   );
 
-  const handleCopySummary = async () => {
-    const text = buildPersianShareSummaryText(
+  const triggerFeedback = (message: string) => {
+    setShareFeedback(message);
+    setTimeout(() => setShareFeedback(''), 2500);
+  };
+
+  const getSummaryText = () =>
+    buildPersianShareSummaryText(
       group,
       balances,
       settlements,
       totalGroupExpenseBase
     );
+
+  const copyTextToClipboard = async (text: string): Promise<boolean> => {
     try {
       await navigator.clipboard.writeText(text);
-      setCopiedSummary(true);
-      setTimeout(() => setCopiedSummary(false), 2500);
+      return true;
     } catch {
-      // Fallback
+      try {
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(area);
+        return ok;
+      } catch {
+        return false;
+      }
+    }
+  };
+
+  const handleCopyText = async () => {
+    const ok = await copyTextToClipboard(getSummaryText());
+    triggerFeedback(ok ? 'متن خلاصه کپی شد' : 'خطا در کپی متن');
+  };
+
+  const handleShareText = async () => {
+    const text = getSummaryText();
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `خلاصه تسویه ${group.name}`,
+          text,
+        });
+        setIsShareSheetOpen(false);
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') return;
+      }
+    }
+    await handleCopyText();
+  };
+
+  const downloadPngBlob = (blob: Blob, fileName: string) => {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+
+  const handleShareOrSaveImage = async (forceDownload = false) => {
+    if (isGeneratingImage) return;
+    setIsGeneratingImage(true);
+    try {
+      const rendered = await renderSettlementSummaryPng(
+        group,
+        settlements,
+        totalGroupExpenseBase
+      );
+
+      if (
+        !forceDownload &&
+        typeof navigator !== 'undefined' &&
+        typeof navigator.share === 'function' &&
+        typeof navigator.canShare === 'function' &&
+        navigator.canShare({ files: [rendered.file] })
+      ) {
+        try {
+          await navigator.share({
+            title: `خلاصه تسویه ${group.name}`,
+            files: [rendered.file],
+          });
+          setIsShareSheetOpen(false);
+          return;
+        } catch (err) {
+          if (err instanceof Error && err.name === 'AbortError') return;
+        }
+      }
+
+      downloadPngBlob(rendered.blob, rendered.fileName);
+      triggerFeedback('تصویر خلاصه ذخیره شد');
+    } catch {
+      triggerFeedback('خطا در ساخت تصویر');
+    } finally {
+      setIsGeneratingImage(false);
     }
   };
 
@@ -61,16 +159,15 @@ export const BalancesView: React.FC<BalancesViewProps> = ({
 
           <button
             type="button"
-            onClick={handleCopySummary}
-            className="w-9 h-9 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
-            aria-label="کپی متن خلاصه صورت‌حساب"
-            title="کپی متن خلاصه صورت‌حساب"
+            onClick={() => {
+              setShareFeedback('');
+              setIsShareSheetOpen(true);
+            }}
+            className="w-10 h-10 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+            aria-label="اشتراک‌گذاری خلاصه تسویه"
+            title="اشتراک‌گذاری"
           >
-            {copiedSummary ? (
-              <Check className="w-4 h-4 text-emerald-600" />
-            ) : (
-              <Copy className="w-4 h-4" />
-            )}
+            <Share2 className="w-4 h-4" />
           </button>
         </div>
 
@@ -200,20 +297,122 @@ export const BalancesView: React.FC<BalancesViewProps> = ({
                     {formatCurrency(s.amountBase, group.baseCurrency)}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => onMarkSettlementPaid(s)}
-                    className="min-h-[36px] px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-1 transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>تسویه</span>
-                  </button>
+                  {!group.isArchived && (
+                    <button
+                      type="button"
+                      onClick={() => onMarkSettlementPaid(s)}
+                      className="min-h-[36px] px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-1 transition-colors shadow-xs whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>تسویه</span>
+                    </button>
+                  )}
                 </div>
               </div>
             ))}
           </div>
         )}
       </div>
+
+      {/* Minimalist Share Bottom Sheet */}
+      {isShareSheetOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-xs p-0 sm:p-4"
+          onClick={() => setIsShareSheetOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 shadow-2xl pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-4 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Mobile drag handle */}
+            <div className="w-10 h-1 rounded-full bg-stone-300 dark:bg-slate-700 mx-auto mt-2.5 sm:hidden" />
+
+            <div className="flex items-center justify-between px-4 py-3 border-b border-stone-100 dark:border-slate-800">
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
+                <Share2 className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                <span>اشتراک‌گذاری خلاصه تسویه</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsShareSheetOpen(false)}
+                className="w-9 h-9 rounded-xl flex items-center justify-center text-slate-500 hover:bg-stone-100 dark:hover:bg-slate-800 cursor-pointer"
+                aria-label="بستن"
+                title="بستن"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 space-y-2.5">
+              {/* Option 1: Share / Copy Text */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleShareText}
+                  className="flex-1 min-h-[48px] px-3.5 py-2.5 rounded-xl bg-stone-50 dark:bg-slate-800/70 hover:bg-stone-100 dark:hover:bg-slate-800 border border-stone-200 dark:border-slate-700 flex items-center gap-3 text-right transition-colors cursor-pointer"
+                >
+                  <span className="w-9 h-9 rounded-lg bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
+                    <FileText className="w-4 h-4" />
+                  </span>
+                  <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                    ارسال / کپی متن
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleCopyText}
+                  className="w-12 h-12 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                  aria-label="کپی متن"
+                  title="کپی متن"
+                >
+                  <Copy className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Option 2: Share / Save PNG Image */}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isGeneratingImage}
+                  onClick={() => handleShareOrSaveImage(false)}
+                  className="flex-1 min-h-[48px] px-3.5 py-2.5 rounded-xl bg-stone-50 dark:bg-slate-800/70 hover:bg-stone-100 dark:hover:bg-slate-800 border border-stone-200 dark:border-slate-700 disabled:opacity-50 flex items-center gap-3 text-right transition-colors cursor-pointer"
+                >
+                  <span className="w-9 h-9 rounded-lg bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400 flex items-center justify-center shrink-0">
+                    {isGeneratingImage ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <ImageIcon className="w-4 h-4" />
+                    )}
+                  </span>
+                  <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                    {isGeneratingImage
+                      ? 'در حال ساخت تصویر...'
+                      : 'ارسال / ذخیره تصویر'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isGeneratingImage}
+                  onClick={() => handleShareOrSaveImage(true)}
+                  className="w-12 h-12 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 disabled:opacity-50 text-slate-700 dark:text-slate-200 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                  aria-label="ذخیره تصویر"
+                  title="ذخیره تصویر"
+                >
+                  <Download className="w-4 h-4" />
+                </button>
+              </div>
+
+              {shareFeedback && (
+                <div className="pt-1 text-center text-xs font-semibold text-teal-700 dark:text-teal-400">
+                  {shareFeedback}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
