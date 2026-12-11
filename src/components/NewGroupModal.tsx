@@ -47,11 +47,11 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
 
   if (!isOpen) return null;
 
-  const toggleContact = (userId: string) => {
+  const toggleContact = (contactKey: string) => {
     setSelectedContactIds((prev) =>
-      prev.includes(userId)
-        ? prev.filter((id) => id !== userId)
-        : [...prev, userId]
+      prev.includes(contactKey)
+        ? prev.filter((id) => id !== contactKey)
+        : [...prev, contactKey]
     );
   };
 
@@ -70,7 +70,7 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
     const groupId = `grp-${nowTs}`;
 
     const selectedContacts = knownContacts.filter((c) =>
-      selectedContactIds.includes(c.userId)
+      selectedContactIds.includes(c.key)
     );
     const totalMembers = 1 + selectedContacts.length;
     const pcts = distributeHighPrecisionPercentages(totalMembers);
@@ -90,8 +90,8 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
     const invitedKnownMembers: Member[] = selectedContacts.map((c, idx) => ({
       id: `m-${nowTs}-${idx + 1}`,
       name: c.name,
-      linkedUserId: c.userId,
-      linkedUserTag: c.tag,
+      linkedUserId: c.isLinked ? c.userId : undefined,
+      linkedUserTag: c.isLinked ? c.tag : undefined,
       avatarColor: c.avatarColor,
       isAdmin: false,
       defaultPercentage: pcts[idx + 1] ?? 0,
@@ -102,7 +102,7 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
     // Silently default type to 'trip' to preserve Cloudflare D1 CHECK (type IN ('trip', 'household'))
     const newGroup: Group = {
       id: groupId,
-      inviteCode: generateInviteCode('HAM'),
+      inviteCode: generateInviteCode(),
       name: trimmedGroupName,
       type: 'trip',
       baseCurrency,
@@ -217,12 +217,12 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
 
               <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto p-2.5 rounded-xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700">
                 {knownContacts.map((contact) => {
-                  const isSelected = selectedContactIds.includes(contact.userId);
+                  const isSelected = selectedContactIds.includes(contact.key);
                   return (
                     <button
-                      key={contact.userId}
+                      key={contact.key}
                       type="button"
-                      onClick={() => toggleContact(contact.userId)}
+                      onClick={() => toggleContact(contact.key)}
                       className={`min-h-[36px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors cursor-pointer ${
                         isSelected
                           ? 'bg-teal-50 dark:bg-teal-950/50 border-teal-600 text-teal-800 dark:text-teal-300'
@@ -237,6 +237,11 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
                       <span className="truncate max-w-[120px]">
                         {contact.name}
                       </span>
+                      {!contact.isLinked && (
+                        <span className="text-[10px] text-slate-400 shrink-0">
+                          (دستی)
+                        </span>
+                      )}
                       {isSelected && (
                         <Check className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
                       )}
@@ -245,7 +250,7 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
                 })}
               </div>
               <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                افراد انتخاب‌شده بدون نیاز به کد دعوت، این گروه را مستقیماً در فهرست گروه‌های خود می‌بینند.
+                کاربران متصل‌شده بدون نیاز به کد دعوت این گروه را در فهرست خود می‌بینند و اعضای دستی نیز بلافاصله به گروه اضافه می‌شوند.
               </p>
             </div>
           )}

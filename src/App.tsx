@@ -45,6 +45,7 @@ import {
   getCategoryMeta,
   getGroupCategories,
   parseInviteInput,
+  stripDiscriminatorTag,
 } from './utils/formatters';
 import {
   buildPersianShareSummaryText,
@@ -54,7 +55,6 @@ import {
   isCategoryUsedInGroup,
   simplifyGroupDebts,
 } from './utils/financeEngine';
-import { exportGroupToExcel } from './utils/excelExport';
 import { TransactionModal } from './components/TransactionModal';
 import { NewGroupModal } from './components/NewGroupModal';
 import { BalancesView } from './components/BalancesView';
@@ -242,39 +242,72 @@ export default function App() {
       });
   }, [db, currentUser]);
 
-  // Unique previously known linked users across all of the user's groups so they can be added directly without invite codes
+  // Unique previously known contacts across all of the user's groups (both linked users and manual/offline members).
+  // Deduplicates by normalized name (preferring the most recent linked user over duplicate/manual entries) and excludes currentUser.
   const knownContacts: KnownContact[] = useMemo(() => {
     if (!db || !currentUser) return [];
-    const map = new Map<string, KnownContact>();
 
-    for (const g of db.groups) {
+    const normalizeName = (raw: string) =>
+      stripDiscriminatorTag(raw || '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+
+    const myNormName = normalizeName(currentUser.displayName);
+
+    // Sort user's groups newest-first so the latest active profile for any person wins
+    const sortedGroups = [...allUserGroups].sort((a, b) =>
+      (b.createdAt || '').localeCompare(a.createdAt || '')
+    );
+
+    const byNormName = new Map<string, KnownContact>();
+    const seenLinkedIds = new Set<string>();
+
+    // Pass 1: Linked (registered) members first — adding them automatically shares the group without an invite code
+    for (const g of sortedGroups) {
       for (const m of g.members) {
         if (!m.linkedUserId || m.linkedUserId === currentUser.userId) continue;
-        if (!map.has(m.linkedUserId)) {
-          map.set(m.linkedUserId, {
+        if (seenLinkedIds.has(m.linkedUserId)) continue;
+        const cleanName = stripDiscriminatorTag(m.name).trim();
+        const normName = normalizeName(cleanName);
+        if (!normName || normName === myNormName) continue;
+
+        seenLinkedIds.add(m.linkedUserId);
+        if (!byNormName.has(normName)) {
+          byNormName.set(normName, {
+            key: `u:${m.linkedUserId}`,
             userId: m.linkedUserId,
-            name: m.name,
+            name: cleanName,
             tag: m.linkedUserTag,
             avatarColor: m.avatarColor,
+            isLinked: true,
           });
         }
       }
     }
 
-    for (const u of db.users) {
-      if (!u.userId || u.userId === currentUser.userId) continue;
-      if (!map.has(u.userId)) {
-        map.set(u.userId, {
-          userId: u.userId,
-          name: u.displayName,
-          tag: u.tag,
-          avatarColor: u.avatarColor,
+    // Pass 2: Manual / offline members (e.g., family members added manually) not already covered by a linked contact
+    for (const g of sortedGroups) {
+      for (const m of g.members) {
+        if (m.linkedUserId) continue;
+        const cleanName = stripDiscriminatorTag(m.name).trim();
+        const normName = normalizeName(cleanName);
+        if (!normName || normName === myNormName) continue;
+        if (byNormName.has(normName)) continue;
+
+        byNormName.set(normName, {
+          key: `m:${normName}`,
+          userId: undefined,
+          name: cleanName,
+          tag: undefined,
+          avatarColor: m.avatarColor,
+          isLinked: false,
         });
       }
     }
 
-    return Array.from(map.values());
-  }, [db, currentUser]);
+    return Array.from(byNormName.values());
+  }, [db, currentUser, allUserGroups]);
 
   const activeUserGroups = useMemo(
     () => allUserGroups.filter((g) => !g.isArchived),
@@ -1121,15 +1154,6 @@ export default function App() {
       isMuted
         ? 'اعلان‌های این گروه فعال شد.'
         : 'اعلان‌های این گروه بی‌صدا شد.'
-    );
-  };
-
-  // Real Multi-Sheet RTL Excel (.xlsx) Export
-  const handleExportExcel = () => {
-    if (!currentGroup) return;
-    exportGroupToExcel(currentGroup, db.transactions, balances, settlements);
-    showToast(
-      `فایل اکسل گروه «${currentGroup.name}» با ۳ شیت فارسی دانلود شد.`
     );
   };
 
@@ -1989,15 +2013,7 @@ export default function App() {
                 onLeaveGroup={handleLeaveGroup}
                 onPermanentDeleteGroup={handlePermanentDeleteGroup}
                 onToggleMuteGroup={handleToggleMuteGroup}
-                onExportExcel={handleExportExcel}
                 onExportCsv={handleExportCsv}
-                onExportJson={() =>
-                  storageService.exportGroupJson(currentGroup.id)
-                }
-                onImportJson={async (jsonStr) => {
-                  const res = await storageService.importGroupJson(jsonStr);
-                  setDb(res.db);
-                }}
                 onCopySettlementSummary={async () => {
                   const text = buildPersianShareSummaryText(
                     currentGroup,

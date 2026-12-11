@@ -12,7 +12,6 @@ import {
   Copy,
   Download,
   Edit3,
-  FileSpreadsheet,
   History,
   KeyRound,
   Lock,
@@ -25,7 +24,6 @@ import {
   Tags,
   Trash2,
   Unlock,
-  Upload,
   UserPlus,
   Users,
   Volume2,
@@ -56,7 +54,7 @@ import {
   normalizeNumericInput,
   parseFlexibleNumber,
   stripDiscriminatorTag,
-  encodeGroupInviteToken,
+  toPersianDigits,
 } from '../utils/formatters';
 import {
   canMemberModifyTransaction,
@@ -90,10 +88,7 @@ interface MembersAndSettingsViewProps {
   onLeaveGroup: (group: Group) => void;
   onPermanentDeleteGroup: (group: Group) => void;
   onToggleMuteGroup: (groupId: string) => void;
-  onExportExcel: () => void;
   onExportCsv: () => void;
-  onExportJson: () => Promise<string>;
-  onImportJson: (jsonStr: string) => Promise<void>;
   onCopySettlementSummary: () => Promise<void>;
 }
 
@@ -114,10 +109,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
   onLeaveGroup,
   onPermanentDeleteGroup,
   onToggleMuteGroup,
-  onExportExcel,
   onExportCsv,
-  onExportJson,
-  onImportJson,
   onCopySettlementSummary,
 }) => {
   const [showManualMemberForm, setShowManualMemberForm] = useState(false);
@@ -132,12 +124,9 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
     text: string;
   } | null>(null);
 
-  const [shareLinkOrJson, setShareLinkOrJson] = useState('');
-  const [importText, setImportText] = useState('');
   const [copiedSummary, setCopiedSummary] = useState(false);
   const [copiedCodeOnly, setCopiedCodeOnly] = useState(false);
   const [copiedInviteUrl, setCopiedInviteUrl] = useState(false);
-  const [copiedShareCode, setCopiedShareCode] = useState(false);
   const [showRegenerateCodeConfirm, setShowRegenerateCodeConfirm] =
     useState(false);
 
@@ -159,15 +148,27 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
   const [catNameFa, setCatNameFa] = useState('');
   const [categoryError, setCategoryError] = useState<string | null>(null);
 
-  // Previously known linked contacts not yet present in this group
+  // Previously known contacts (both linked and manual) not yet present in this group
   const availableKnownContacts = useMemo(() => {
+    const normalizeName = (raw: string) =>
+      stripDiscriminatorTag(raw || '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+
     const existingLinkedIds = new Set(
       group.members.map((m) => m.linkedUserId).filter(Boolean) as string[]
     );
-    return knownContacts.filter(
-      (c) =>
-        c.userId !== currentUser.userId && !existingLinkedIds.has(c.userId)
+    const existingNames = new Set(
+      group.members.map((m) => normalizeName(m.name)).filter(Boolean)
     );
+
+    return knownContacts.filter((c) => {
+      if (c.userId && c.userId === currentUser.userId) return false;
+      if (c.userId && existingLinkedIds.has(c.userId)) return false;
+      if (existingNames.has(normalizeName(c.name))) return false;
+      return true;
+    });
   }, [knownContacts, group.members, currentUser.userId]);
 
   // Permanent Delete Group Confirmation Modal State
@@ -184,13 +185,8 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
     setTimeout(() => setStatusMessage(null), 5000);
   };
 
-  const groupInviteToken = useMemo(
-    () => encodeGroupInviteToken(group),
-    [group]
-  );
-  const fullInviteUrl = groupInviteToken
-    ? `${window.location.origin}/?invite=${group.inviteCode}&g=${groupInviteToken}`
-    : `${window.location.origin}/?invite=${group.inviteCode}`;
+  // Short, clean shareable invite URL using the date-based unique invite code
+  const fullInviteUrl = `${window.location.origin}/?invite=${group.inviteCode}`;
 
   const handleCopyCodeOnly = async () => {
     try {
@@ -238,7 +234,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
 
   const handleConfirmRegenerateInviteCode = () => {
     if (group.isArchived) return;
-    const nextCode = generateInviteCode('HAM');
+    const nextCode = generateInviteCode();
     onUpdateGroup(
       { ...group, inviteCode: nextCode },
       `کد دعوت قبلی گروه را باطل کرد و کد جدید «${nextCode}» ساخت.`
@@ -371,14 +367,19 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
 
   const handleAddKnownContactMember = (contact: KnownContact) => {
     if (group.isArchived) return;
-    if (group.members.some((m) => m.linkedUserId === contact.userId)) return;
+    if (
+      contact.userId &&
+      group.members.some((m) => m.linkedUserId === contact.userId)
+    ) {
+      return;
+    }
 
     const nowIso = new Date().toISOString();
     const newMember: Member = {
       id: `m-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       name: contact.name,
-      linkedUserId: contact.userId,
-      linkedUserTag: contact.tag,
+      linkedUserId: contact.isLinked ? contact.userId : undefined,
+      linkedUserTag: contact.isLinked ? contact.tag : undefined,
       avatarColor: contact.avatarColor,
       isAdmin: false,
       defaultPercentage: 0,
@@ -390,14 +391,17 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
       ...group.members,
       newMember,
     ]);
+    setPercentageDrafts({});
 
     onUpdateGroup(
       { ...group, members: nextMembers },
-      `«${contact.name}» را مستقیماً از فهرست افراد قبلی به گروه اضافه کرد.`
+      `«${contact.name}» را از فهرست افراد قبلی به گروه اضافه کرد.`
     );
     showNotice(
       'success',
-      `«${contact.name}» به گروه اضافه شد و بدون نیاز به کد دعوت این گروه را در فهرست خود می‌بیند.`
+      contact.isLinked
+        ? `«${contact.name}» به گروه اضافه شد و بدون نیاز به کد دعوت این گروه را در فهرست خود می‌بیند.`
+        : `«${contact.name}» به فهرست اعضای گروه اضافه شد.`
     );
   };
 
@@ -420,6 +424,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
       ...group.members,
       newMember,
     ]);
+    setPercentageDrafts({});
 
     onUpdateGroup(
       { ...group, members: nextMembers },
@@ -446,14 +451,17 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
     );
     if (hasTx) {
       const toggledArchive = !member.isArchived;
-      const nextMembers = group.members.map((m) =>
-        m.id === member.id ? { ...m, isArchived: toggledArchive } : m
+      const nextMembers = rebalanceActivePercentages(
+        group.members.map((m) =>
+          m.id === member.id ? { ...m, isArchived: toggledArchive } : m
+        )
       );
       const nextActiveId =
         toggledArchive && group.activeMemberId === member.id
           ? nextMembers.find((m) => !m.isArchived)?.id || group.activeMemberId
           : group.activeMemberId;
 
+      setPercentageDrafts({});
       onUpdateGroup(
         {
           ...group,
@@ -471,11 +479,14 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
           : `«${member.name}» مجدداً فعال شد.`
       );
     } else {
-      const nextMembers = group.members.filter((m) => m.id !== member.id);
+      const nextMembers = rebalanceActivePercentages(
+        group.members.filter((m) => m.id !== member.id)
+      );
       const nextActiveId =
         group.activeMemberId === member.id
           ? nextMembers[0]?.id || ''
           : group.activeMemberId;
+      setPercentageDrafts({});
       onUpdateGroup(
         {
           ...group,
@@ -493,6 +504,116 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
     [group.members]
   );
 
+  // Exclusive default split mode for members: either 'shares' OR 'percentage' (must sum to 100%)
+  const memberSplitMode: 'shares' | 'percentage' =
+    group.defaultSplitMethod === 'percentage' ? 'percentage' : 'shares';
+
+  const totalActiveShares = useMemo(
+    () =>
+      activeGroupMembers.reduce(
+        (sum, m) => sum + (m.defaultShares !== undefined && m.defaultShares > 0 ? m.defaultShares : 1),
+        0
+      ),
+    [activeGroupMembers]
+  );
+
+  const savedActivePctSum = useMemo(
+    () =>
+      activeGroupMembers.reduce(
+        (sum, m) => sum + (Number.isFinite(m.defaultPercentage) ? (m.defaultPercentage as number) : 0),
+        0
+      ),
+    [activeGroupMembers]
+  );
+
+  const fallbackEqualPcts = useMemo(
+    () => distributeHighPrecisionPercentages(Math.max(1, activeGroupMembers.length)),
+    [activeGroupMembers.length]
+  );
+
+  const getSavedPercentageForMember = (member: Member, activeIdx: number): number => {
+    if (Math.abs(savedActivePctSum - 100) <= 0.1 && member.defaultPercentage !== undefined) {
+      return member.defaultPercentage;
+    }
+    return fallbackEqualPcts[activeIdx] ?? 0;
+  };
+
+  const livePercentageMap = useMemo(() => {
+    const out: Record<string, number> = {};
+    activeGroupMembers.forEach((m, idx) => {
+      if (percentageDrafts[m.id] !== undefined) {
+        const parsed = parseFloat(percentageDrafts[m.id]);
+        out[m.id] = Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+      } else {
+        out[m.id] = getSavedPercentageForMember(m, idx);
+      }
+    });
+    return out;
+  }, [activeGroupMembers, percentageDrafts, savedActivePctSum, fallbackEqualPcts]);
+
+  const livePercentageSum = useMemo(
+    () =>
+      Number(
+        activeGroupMembers
+          .reduce((sum, m) => sum + (livePercentageMap[m.id] ?? 0), 0)
+          .toFixed(6)
+      ),
+    [activeGroupMembers, livePercentageMap]
+  );
+
+  const isPercentageSumValid = Math.abs(livePercentageSum - 100) <= 0.01;
+  const hasUnsavedPercentageDrafts = Object.keys(percentageDrafts).length > 0;
+
+  const handleSwitchDefaultSplitMode = (mode: 'shares' | 'percentage') => {
+    if (group.isArchived || mode === memberSplitMode) return;
+    setShareDrafts({});
+    setPercentageDrafts({});
+
+    let nextMembers = group.members;
+    if (mode === 'percentage' && Math.abs(savedActivePctSum - 100) > 0.05) {
+      nextMembers = rebalanceActivePercentages(group.members);
+    }
+
+    onUpdateGroup(
+      {
+        ...group,
+        defaultSplitMethod: mode,
+        members: nextMembers,
+      },
+      `روش سهم پیش‌فرض اعضای گروه را به «${
+        mode === 'percentage' ? 'درصدی (مجموع ۱۰۰٪)' : 'سهمی (نسبتی)'
+      }» تغییر داد.`
+    );
+  };
+
+  const handleDistributePercentagesEqually = () => {
+    if (group.isArchived) return;
+    const nextMembers = rebalanceActivePercentages(group.members);
+    setPercentageDrafts({});
+    onUpdateGroup({
+      ...group,
+      defaultSplitMethod: 'percentage',
+      members: nextMembers,
+    });
+    showNotice('success', 'درصد پیش‌فرض اعضا به‌صورت مساوی روی مجموع ۱۰۰٪ تنظیم شد.');
+  };
+
+  const handleSavePercentageDrafts = () => {
+    if (group.isArchived || !isPercentageSumValid) return;
+    const nextMembers = group.members.map((m) => {
+      if (m.isArchived) return m;
+      const val = Number((livePercentageMap[m.id] ?? 0).toFixed(6));
+      return { ...m, defaultPercentage: val };
+    });
+    setPercentageDrafts({});
+    onUpdateGroup({
+      ...group,
+      defaultSplitMethod: 'percentage',
+      members: nextMembers,
+    });
+    showNotice('success', 'درصد پیش‌فرض اعضا (با مجموع ۱۰۰٪) ذخیره شد.');
+  };
+
   const handleUpdateMemberDefaultShares = (
     memberId: string,
     rawVal: string
@@ -506,7 +627,11 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
     const nextMembers = group.members.map((m) =>
       m.id === memberId ? { ...m, defaultShares: safeShares } : m
     );
-    onUpdateGroup({ ...group, members: nextMembers });
+    onUpdateGroup({
+      ...group,
+      defaultSplitMethod: 'shares',
+      members: nextMembers,
+    });
   };
 
   const handleUpdateMemberDefaultPercentage = (
@@ -524,54 +649,93 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
       ? activeGroupMembers.find((m) => m.id !== memberId)
       : undefined;
 
-    if (cleaned.trim() === '') {
-      setPercentageDrafts((prev) => {
-        const next = { ...prev, [memberId]: '' };
-        if (otherMember) {
-          next[otherMember.id] = '100';
-        }
-        return next;
-      });
-      if (otherMember) {
+    if (isTwoPersonGroup && otherMember) {
+      if (cleaned.trim() === '') {
+        setPercentageDrafts((prev) => ({
+          ...prev,
+          [memberId]: '',
+          [otherMember.id]: '100',
+        }));
         const nextMembers = group.members.map((m) => {
           if (m.id === memberId) return { ...m, defaultPercentage: 0 };
           if (m.id === otherMember.id) return { ...m, defaultPercentage: 100 };
           return m;
         });
-        onUpdateGroup({ ...group, members: nextMembers });
+        onUpdateGroup({
+          ...group,
+          defaultSplitMethod: 'percentage',
+          members: nextMembers,
+        });
+        return;
       }
+
+      if (Number.isNaN(parsed)) {
+        setPercentageDrafts((prev) => ({ ...prev, [memberId]: cleaned }));
+        return;
+      }
+
+      const clampedPct = Math.max(0, Math.min(100, Number(parsed.toFixed(6))));
+      const otherPct = Math.max(
+        0,
+        Math.min(100, Number((100 - clampedPct).toFixed(6)))
+      );
+
+      setPercentageDrafts((prev) => ({
+        ...prev,
+        [memberId]: cleaned,
+        [otherMember.id]: String(otherPct),
+      }));
+
+      const nextMembers = group.members.map((m) => {
+        if (m.id === memberId) return { ...m, defaultPercentage: clampedPct };
+        if (m.id === otherMember.id) return { ...m, defaultPercentage: otherPct };
+        return m;
+      });
+      onUpdateGroup({
+        ...group,
+        defaultSplitMethod: 'percentage',
+        members: nextMembers,
+      });
       return;
     }
 
-    if (Number.isNaN(parsed)) {
-      setPercentageDrafts((prev) => ({ ...prev, [memberId]: cleaned }));
+    // 3+ members (or 1 member): keep draft until total equals 100%, auto-save when valid & complete
+    const nextDrafts: Record<string, string> = {
+      ...percentageDrafts,
+      [memberId]: cleaned,
+    };
+    setPercentageDrafts(nextDrafts);
+
+    if (cleaned.trim() === '' || cleaned.endsWith('.') || Number.isNaN(parsed)) {
       return;
     }
 
-    const clampedPct = Math.max(0, Math.min(100, Number(parsed.toFixed(6))));
-    const otherPct = otherMember
-      ? Math.max(0, Math.min(100, Number((100 - clampedPct).toFixed(6))))
-      : undefined;
-
-    setPercentageDrafts((prev) => {
-      const next = { ...prev, [memberId]: cleaned };
-      if (otherMember && otherPct !== undefined) {
-        next[otherMember.id] = String(otherPct);
+    const candidateMap: Record<string, number> = {};
+    let candidateSum = 0;
+    activeGroupMembers.forEach((m, idx) => {
+      if (nextDrafts[m.id] !== undefined) {
+        const v = parseFloat(nextDrafts[m.id]);
+        const safeV = Number.isFinite(v) ? Math.max(0, Math.min(100, Number(v.toFixed(6)))) : 0;
+        candidateMap[m.id] = safeV;
+        candidateSum += safeV;
+      } else {
+        const v = getSavedPercentageForMember(m, idx);
+        candidateMap[m.id] = v;
+        candidateSum += v;
       }
-      return next;
     });
 
-    const nextMembers = group.members.map((m) => {
-      if (m.id === memberId) {
-        return { ...m, defaultPercentage: clampedPct };
-      }
-      if (otherMember && m.id === otherMember.id && otherPct !== undefined) {
-        return { ...m, defaultPercentage: otherPct };
-      }
-      return m;
-    });
-
-    onUpdateGroup({ ...group, members: nextMembers });
+    if (Math.abs(candidateSum - 100) <= 0.01) {
+      const nextMembers = group.members.map((m) => {
+        if (m.isArchived) return m;
+        return { ...m, defaultPercentage: candidateMap[m.id] ?? 0 };
+      });
+      onUpdateGroup({
+        ...group,
+        defaultSplitMethod: 'percentage',
+        members: nextMembers,
+      });
+    }
   };
 
   const handleToggleAdmin = (memberId: string) => {
@@ -593,40 +757,6 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
     showNotice('success', 'تنظیمات دسترسی گروه بروزرسانی شد.');
   };
 
-  const handleGenerateBackupAndLink = async () => {
-    try {
-      const json = await onExportJson();
-      setShareLinkOrJson(json);
-      await navigator.clipboard.writeText(json);
-      setCopiedShareCode(true);
-      setTimeout(() => setCopiedShareCode(false), 2500);
-    } catch {
-      showNotice('error', 'خطا در تولید فایل پشتیبان');
-    }
-  };
-
-  const handleDownloadJsonFile = async () => {
-    const json = await onExportJson();
-    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `hamhesab-${group.id}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleRunImport = async () => {
-    if (!importText.trim()) return;
-    try {
-      await onImportJson(importText.trim());
-      setImportText('');
-      showNotice('success', 'اطلاعات گروه با موفقیت بازیابی و همگام‌سازی شد!');
-    } catch {
-      showNotice('error', 'کد یا ساختار JSON وارد شده معتبر نیست.');
-    }
-  };
-
   const isGroupMuted = currentUser.mutedGroupIds?.includes(group.id);
 
   const settingsSections: {
@@ -636,7 +766,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
   }[] = [
     { id: 'members', label: 'اعضا و دعوت', icon: Users },
     { id: 'categories', label: 'دسته‌بندی‌ها', icon: Tags },
-    { id: 'backup', label: 'پشتیبان و تاریخچه', icon: History },
+    { id: 'backup', label: 'خروجی و تاریخچه', icon: History },
     { id: 'group', label: 'تنظیمات گروه', icon: ShieldCheck },
   ];
 
@@ -850,7 +980,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
               )}
             </div>
 
-            {/* Direct Add from Previously Met Contacts (No Invite Code Needed) */}
+            {/* Direct Add from Previously Met Contacts (Linked + Manual) */}
             {!group.isArchived && availableKnownContacts.length > 0 && (
               <div className="p-3.5 rounded-xl bg-teal-50/50 dark:bg-teal-950/20 border border-teal-200/70 dark:border-teal-900/60 space-y-2.5 min-w-0">
                 <div className="text-xs font-bold text-teal-900 dark:text-teal-300 flex items-center gap-1.5">
@@ -858,15 +988,15 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                   <span>افزودن مستقیم از افراد گروه‌های قبلی</span>
                 </div>
                 <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
-                  با انتخاب هر نفر، بدون نیاز به ارسال کد دعوت، این گروه مستقیماً در فهرست او نمایش داده می‌شود:
+                  کاربران متصل‌شده بدون نیاز به کد دعوت این گروه را در فهرست خود می‌بینند و اعضای دستی نیز بلافاصله اضافه می‌شوند:
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {availableKnownContacts.map((contact) => (
                     <button
-                      key={contact.userId}
+                      key={contact.key}
                       type="button"
                       onClick={() => handleAddKnownContactMember(contact)}
-                      className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-teal-600 hover:text-white dark:hover:bg-teal-600 border border-stone-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-2 transition-colors cursor-pointer"
+                      className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-teal-600 hover:text-white dark:hover:bg-teal-600 border border-stone-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-2 transition-colors cursor-pointer group"
                     >
                       <UserAvatar
                         name={contact.name}
@@ -876,12 +1006,98 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                       <span className="truncate max-w-[130px]">
                         {contact.name}
                       </span>
+                      {!contact.isLinked && (
+                        <span className="text-[10px] text-slate-400 group-hover:text-teal-100 shrink-0">
+                          (دستی)
+                        </span>
+                      )}
                       <Plus className="w-3.5 h-3.5 shrink-0 opacity-75" />
                     </button>
                   ))}
                 </div>
               </div>
             )}
+
+            {/* Exclusive Default Split Mode Selector: Either Shares OR Percentage (Sum = 100%) */}
+            <div className="p-3 rounded-xl bg-stone-50 dark:bg-slate-800/50 border border-stone-200 dark:border-slate-700 space-y-2.5 min-w-0">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                  روش تقسیم پیش‌فرض اعضا:
+                </span>
+                <div className="grid grid-cols-2 gap-1 p-1 bg-stone-200/70 dark:bg-slate-900 rounded-xl w-full sm:w-auto">
+                  <button
+                    type="button"
+                    disabled={Boolean(group.isArchived)}
+                    onClick={() => handleSwitchDefaultSplitMode('shares')}
+                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                      memberSplitMode === 'shares'
+                        ? 'bg-white dark:bg-slate-800 text-teal-700 dark:text-teal-400 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    بر اساس سهم
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(group.isArchived)}
+                    onClick={() => handleSwitchDefaultSplitMode('percentage')}
+                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-bold transition-colors whitespace-nowrap cursor-pointer ${
+                      memberSplitMode === 'percentage'
+                        ? 'bg-white dark:bg-slate-800 text-teal-700 dark:text-teal-400 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    بر اساس درصد (۱۰۰٪)
+                  </button>
+                </div>
+              </div>
+
+              {memberSplitMode === 'percentage' && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-200/70 dark:border-slate-700/70 text-xs">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-slate-500 dark:text-slate-400">
+                      مجموع درصد اعضا:
+                    </span>
+                    <span
+                      className={`font-extrabold tabular-nums ${
+                        isPercentageSumValid
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : 'text-rose-600 dark:text-rose-400'
+                      }`}
+                    >
+                      {toPersianDigits(Number(livePercentageSum.toFixed(2)))}٪
+                    </span>
+                    {!isPercentageSumValid && (
+                      <span className="text-[11px] text-rose-600 dark:text-rose-400 font-semibold">
+                        (باید دقیقاً ۱۰۰٪ باشد)
+                      </span>
+                    )}
+                  </div>
+
+                  {!group.isArchived && (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleDistributePercentagesEqually}
+                        className="min-h-[32px] px-2.5 py-1 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-teal-500 cursor-pointer"
+                      >
+                        تقسیم مساوی
+                      </button>
+                      {hasUnsavedPercentageDrafts && (
+                        <button
+                          type="button"
+                          disabled={!isPercentageSumValid}
+                          onClick={handleSavePercentageDrafts}
+                          className="min-h-[32px] px-3 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white text-[11px] font-bold cursor-pointer"
+                        >
+                          ذخیره درصدها
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
 
             {/* Optional secondary form for offline members who don't use the app */}
             {showManualMemberForm && !group.isArchived && (
@@ -1040,96 +1256,105 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                       </div>
                     </div>
 
-                    {/* Row 2: Dedicated 2-Column Grid for Default Share & Default Percentage (Zero Overlap on Mobile) */}
+                    {/* Row 2: Single Active Default Split Input (Either Shares OR Percentage based on Group Mode) */}
                     {!m.isArchived && (
-                      <div className="grid grid-cols-2 gap-2.5 sm:max-w-sm">
-                        <label
-                          className="flex items-center justify-between gap-2 bg-stone-50 dark:bg-slate-800/70 px-3 py-1.5 rounded-xl border border-stone-200 dark:border-slate-700 min-h-[42px] min-w-0"
-                          title="سهم پیش‌فرض این عضو در تقسیم هزینه‌ها (مثلاً ۱، ۱.۵، ۲)"
-                        >
-                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
-                            سهم:
-                          </span>
-                          <input
-                            type="text"
-                            inputMode="decimal"
-                            dir="ltr"
-                            disabled={Boolean(group.isArchived)}
-                            value={
-                              shareDrafts[m.id] !== undefined
-                                ? shareDrafts[m.id]
-                                : String(m.defaultShares ?? 1)
-                            }
-                            onChange={(e) =>
-                              handleUpdateMemberDefaultShares(
-                                m.id,
-                                e.target.value
-                              )
-                            }
-                            onBlur={() =>
-                              setShareDrafts((prev) => {
-                                const copy = { ...prev };
-                                delete copy[m.id];
-                                return copy;
-                              })
-                            }
-                            aria-label={`سهم پیش‌فرض ${displayLabel}`}
-                            className="w-14 min-w-0 text-xs sm:text-sm font-bold tabular-nums text-center bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 rounded-lg py-1 text-teal-700 dark:text-teal-400 focus:outline-none focus:ring-2 focus:ring-teal-500"
-                          />
-                        </label>
-
-                        <label
-                          className="flex items-center justify-between gap-2 bg-stone-50 dark:bg-slate-800/70 px-3 py-1.5 rounded-xl border border-stone-200 dark:border-slate-700 min-h-[42px] min-w-0"
-                          title="درصد پیش‌فرض این عضو در تقسیم درصدی (۰ تا ۱۰۰٪)"
-                        >
-                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
-                            درصد:
-                          </span>
-                          <div className="flex items-center gap-1 min-w-0">
-                            <input
-                              type="text"
-                              inputMode="decimal"
-                              dir="ltr"
-                              disabled={Boolean(group.isArchived)}
-                              value={
-                                percentageDrafts[m.id] !== undefined
-                                  ? percentageDrafts[m.id]
-                                  : String(
-                                      m.defaultPercentage !== undefined &&
-                                        m.defaultPercentage > 0
-                                        ? m.defaultPercentage
-                                        : Number(
-                                            (
-                                              100 /
-                                              Math.max(
-                                                1,
-                                                activeGroupMembers.length
-                                              )
-                                            ).toFixed(6)
-                                          )
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        {memberSplitMode === 'shares' ? (
+                          <>
+                            <label
+                              className="flex items-center justify-between gap-2 bg-stone-50 dark:bg-slate-800/70 px-3 py-1.5 rounded-xl border border-stone-200 dark:border-slate-700 min-h-[42px] w-44 max-w-full"
+                              title="سهم پیش‌فرض این عضو در تقسیم هزینه‌ها (مثلاً ۱، ۱.۵، ۲)"
+                            >
+                              <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                                سهم پیش‌فرض:
+                              </span>
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                dir="ltr"
+                                disabled={Boolean(group.isArchived)}
+                                value={
+                                  shareDrafts[m.id] !== undefined
+                                    ? shareDrafts[m.id]
+                                    : String(m.defaultShares ?? 1)
+                                }
+                                onChange={(e) =>
+                                  handleUpdateMemberDefaultShares(
+                                    m.id,
+                                    e.target.value
+                                  )
+                                }
+                                onBlur={() =>
+                                  setShareDrafts((prev) => {
+                                    const copy = { ...prev };
+                                    delete copy[m.id];
+                                    return copy;
+                                  })
+                                }
+                                aria-label={`سهم پیش‌فرض ${displayLabel}`}
+                                className="w-16 min-w-0 text-xs sm:text-sm font-bold tabular-nums text-center bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 rounded-lg py-1 text-teal-700 dark:text-teal-400 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                              />
+                            </label>
+                            <span className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
+                              معادل{' '}
+                              {toPersianDigits(
+                                totalActiveShares > 0
+                                  ? Number(
+                                      (
+                                        ((m.defaultShares !== undefined &&
+                                        m.defaultShares > 0
+                                          ? m.defaultShares
+                                          : 1) /
+                                          totalActiveShares) *
+                                        100
+                                      ).toFixed(1)
                                     )
-                              }
-                              onChange={(e) =>
-                                handleUpdateMemberDefaultPercentage(
-                                  m.id,
-                                  e.target.value
-                                )
-                              }
-                              onBlur={() =>
-                                setPercentageDrafts((prev) => {
-                                  const copy = { ...prev };
-                                  delete copy[m.id];
-                                  return copy;
-                                })
-                              }
-                              aria-label={`درصد پیش‌فرض ${displayLabel}`}
-                              className="w-20 min-w-0 text-xs font-bold tabular-nums text-center bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 rounded-lg py-1 px-1 text-teal-700 dark:text-teal-400 focus:outline-none focus:ring-2 focus:ring-teal-500"
-                            />
-                            <span className="text-[11px] text-slate-400 shrink-0">
+                                  : 0
+                              )}
                               ٪
                             </span>
-                          </div>
-                        </label>
+                          </>
+                        ) : (
+                          <label
+                            className="flex items-center justify-between gap-2 bg-stone-50 dark:bg-slate-800/70 px-3 py-1.5 rounded-xl border border-stone-200 dark:border-slate-700 min-h-[42px] w-48 max-w-full"
+                            title="درصد پیش‌فرض این عضو در تقسیم درصدی (مجموع همه اعضا ۱۰۰٪)"
+                          >
+                            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                              درصد پیش‌فرض:
+                            </span>
+                            <div className="flex items-center gap-1 min-w-0">
+                              <input
+                                type="text"
+                                inputMode="decimal"
+                                dir="ltr"
+                                disabled={Boolean(group.isArchived)}
+                                value={
+                                  percentageDrafts[m.id] !== undefined
+                                    ? percentageDrafts[m.id]
+                                    : String(
+                                        getSavedPercentageForMember(
+                                          m,
+                                          activeGroupMembers.findIndex(
+                                            (x) => x.id === m.id
+                                          )
+                                        )
+                                      )
+                                }
+                                onChange={(e) =>
+                                  handleUpdateMemberDefaultPercentage(
+                                    m.id,
+                                    e.target.value
+                                  )
+                                }
+                                aria-label={`درصد پیش‌فرض ${displayLabel}`}
+                                className="w-20 min-w-0 text-xs font-bold tabular-nums text-center bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 rounded-lg py-1 px-1 text-teal-700 dark:text-teal-400 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                              />
+                              <span className="text-[11px] text-slate-400 shrink-0">
+                                ٪
+                              </span>
+                            </div>
+                          </label>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1270,25 +1495,16 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
       )}
 
       {/* ==================================================================
-          TAB 3: BACKUP, EXPORT, ACTIVITY LOG & TRASH (پشتیبان و تاریخچه)
+          TAB 3: EXPORTS, ACTIVITY LOG & TRASH (خروجی و تاریخچه)
          ================================================================== */}
       {activeSettingsSection === 'backup' && (
         <div className="space-y-4 sm:space-y-5 min-w-0">
-          {/* Excel Export & Backup Card */}
-          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 min-w-0 overflow-hidden">
+          {/* Simplified Exports Card: Summary + CSV only */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-3.5 min-w-0 overflow-hidden">
             <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-              <FileSpreadsheet className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-              <span>خروجی اکسل (Excel) و پشتیبان‌گیری</span>
+              <Download className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
+              <span>خروجی و خلاصه صورت‌حساب</span>
             </h3>
-
-            <button
-              type="button"
-              onClick={onExportExcel}
-              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
-            >
-              <FileSpreadsheet className="w-4 h-4 shrink-0" />
-              <span>خروجی اکسل (Excel)</span>
-            </button>
 
             <div className="grid grid-cols-2 gap-2.5 min-w-0">
               <button
@@ -1298,7 +1514,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                   setCopiedSummary(true);
                   setTimeout(() => setCopiedSummary(false), 2500);
                 }}
-                className="min-h-[42px] min-w-0 px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                className="min-h-[44px] min-w-0 px-3 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
                 title="کپی خلاصه تسویه"
               >
                 {copiedSummary ? (
@@ -1312,63 +1528,10 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
               <button
                 type="button"
                 onClick={onExportCsv}
-                className="min-h-[42px] min-w-0 px-3 py-2 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                className="min-h-[44px] min-w-0 px-3 py-2.5 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Download className="w-4 h-4 shrink-0" />
                 <span className="truncate">فایل CSV</span>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5 min-w-0">
-              <button
-                type="button"
-                onClick={handleGenerateBackupAndLink}
-                className="min-h-[42px] min-w-0 px-3 py-2 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-                title="کپی کد پشتیبان JSON"
-              >
-                {copiedShareCode ? (
-                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                ) : (
-                  <Copy className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span className="truncate">کد JSON</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleDownloadJsonFile}
-                className="min-h-[42px] min-w-0 px-3 py-2 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">فایل JSON</span>
-              </button>
-            </div>
-
-            {shareLinkOrJson && (
-              <textarea
-                readOnly
-                rows={2}
-                value={shareLinkOrJson}
-                className="w-full p-2.5 rounded-xl bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-[11px] font-mono text-left"
-                dir="ltr"
-              />
-            )}
-
-            <div className="pt-2 border-t border-stone-100 dark:border-slate-800 flex flex-col sm:flex-row gap-2 min-w-0">
-              <input
-                type="text"
-                value={importText}
-                onChange={(e) => setImportText(e.target.value)}
-                placeholder="بازیابی گروه از کد JSON..."
-                className="flex-1 min-w-0 min-h-[42px] px-3 py-2 rounded-xl bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs"
-              />
-              <button
-                type="button"
-                onClick={handleRunImport}
-                className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
-              >
-                <Upload className="w-3.5 h-3.5 shrink-0" />
-                <span>بازیابی</span>
               </button>
             </div>
           </div>

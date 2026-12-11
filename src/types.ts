@@ -62,10 +62,12 @@ export interface Member {
 }
 
 export interface KnownContact {
-  userId: string;
+  key: string;
+  userId?: string;
   name: string;
   tag?: string;
   avatarColor?: string;
+  isLinked: boolean;
 }
 
 export interface PayerEntry {

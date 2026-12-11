@@ -249,17 +249,33 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         activeMembers[0];
       setTransferToMemberId(otherMember?.id || '');
 
-      setSplitMethod('shares');
+      const preferPercentage = group.defaultSplitMethod === 'percentage';
+      setSplitMethod(preferPercentage ? 'percentage' : 'shares');
       setSelectedSplitMemberIds(activeMembers.map((m) => m.id));
 
       const initialCustom: Record<string, string> = {};
-      activeMembers.forEach((m) => {
-        const defaultShareVal =
-          m.defaultShares !== undefined && m.defaultShares > 0
-            ? m.defaultShares
-            : 1;
-        initialCustom[m.id] = String(defaultShareVal);
-      });
+      if (preferPercentage) {
+        const savedPcts = activeMembers.map((m) => m.defaultPercentage ?? 0);
+        const savedSum = savedPcts.reduce((acc, v) => acc + v, 0);
+        const hasValidSavedPcts =
+          savedPcts.every((v) => v >= 0) && Math.abs(savedSum - 100) <= 0.1;
+        const fallbackPcts = distributeHighPrecisionPercentages(
+          activeMembers.length
+        );
+        activeMembers.forEach((m, idx) => {
+          initialCustom[m.id] = String(
+            hasValidSavedPcts ? savedPcts[idx] : fallbackPcts[idx] ?? 0
+          );
+        });
+      } else {
+        activeMembers.forEach((m) => {
+          const defaultShareVal =
+            m.defaultShares !== undefined && m.defaultShares > 0
+              ? m.defaultShares
+              : 1;
+          initialCustom[m.id] = String(defaultShareVal);
+        });
+      }
       setCustomSplitValues(initialCustom);
     }
   }, [
@@ -267,6 +283,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     group.id,
     group.activeMemberId,
     group.baseCurrency,
+    group.defaultSplitMethod,
     editingTransaction,
     prefillTransfer,
     activeMemberIdsKey,
@@ -383,8 +400,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         return m?.defaultPercentage ?? 0;
       });
       const savedSum = savedPcts.reduce((acc, v) => acc + v, 0);
-      const allPositive = savedPcts.every((v) => v > 0);
-      if (allPositive && Math.abs(savedSum - 100) <= 0.1) {
+      const allNonNegative = savedPcts.every((v) => v >= 0);
+      if (allNonNegative && Math.abs(savedSum - 100) <= 0.1) {
         memberIds.forEach((id, idx) => {
           out[id] = String(savedPcts[idx]);
         });

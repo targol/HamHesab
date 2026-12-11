@@ -171,7 +171,7 @@ export const JoinGroupByInviteModal: React.FC<JoinGroupByInviteModalProps> = ({
         <form onSubmit={handleSubmit} className="p-5 space-y-5">
           <div className="space-y-2">
             <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-              کد دعوت (مثلاً HAM-2525) یا لینک کامل دعوت را وارد کنید
+              کد دعوت (مثلاً H050920-7K3) یا لینک دعوت را وارد کنید
             </label>
             <input
               type="text"
@@ -190,7 +190,7 @@ export const JoinGroupByInviteModal: React.FC<JoinGroupByInviteModalProps> = ({
                   setMatchedGroup(null);
                 }
               }}
-              placeholder="HAM-2525 یا لینک دعوت..."
+              placeholder="H050920-7K3 یا لینک دعوت..."
               dir="ltr"
               className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-sm sm:text-base font-mono font-bold text-center text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
             />

@@ -377,10 +377,12 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
       );
     }
 
-    // 2. Insert or update the group record in `groups` (silently default type to 'trip' and default_split_method to 'equal' for D1 CHECK constraint compatibility)
     const safeType = g.type === 'household' ? 'household' : 'trip';
     const safeBaseCurrency = (g.baseCurrency || 'IRT').trim().toUpperCase();
-    const safeSplitMethod = 'equal';
+    const allowedSplitMethods = new Set(['equal', 'exact', 'percentage', 'shares']);
+    const safeSplitMethod = allowedSplitMethods.has(String(g.defaultSplitMethod))
+      ? String(g.defaultSplitMethod)
+      : 'shares';
 
     statements.push(
       env.DB.prepare(
@@ -513,6 +515,7 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
         description?: string;
         baseCurrency: string;
         permissionMode: string;
+        defaultSplitMethod?: string;
         isArchived?: boolean;
         archivedAt?: string;
         customCategories?: Array<{
@@ -563,10 +566,14 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
     };
 
     const g = body.group;
+    const allowedSplitMethods = new Set(['equal', 'exact', 'percentage', 'shares']);
+    const safeSplitMethod = allowedSplitMethods.has(String(g.defaultSplitMethod))
+      ? String(g.defaultSplitMethod)
+      : 'shares';
     const statements = [
       env.DB.prepare(
         `UPDATE groups
-         SET invite_code = ?, name = ?, description = ?, base_currency = ?, permission_mode = ?, is_archived = ?, archived_at = ?
+         SET invite_code = ?, name = ?, description = ?, base_currency = ?, permission_mode = ?, default_split_method = ?, is_archived = ?, archived_at = ?
          WHERE id = ?`
       ).bind(
         g.inviteCode,
@@ -574,6 +581,7 @@ export const onRequestPut: PagesFunction = async ({ request, env }) => {
         g.description || null,
         g.baseCurrency,
         g.permissionMode,
+        safeSplitMethod,
         g.isArchived ? 1 : 0,
         g.archivedAt || null,
         g.id

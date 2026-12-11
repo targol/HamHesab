@@ -734,17 +734,38 @@ export function generateUUID(): string {
   });
 }
 
-export function generateInviteCode(prefix = 'HAM'): string {
-  const num = Math.floor(1000 + Math.random() * 9000);
-  return `${prefix.toUpperCase()}-${num}`;
+const INVITE_CODE_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+
+export function generateInviteCode(prefix = 'H'): string {
+  const now = new Date();
+  const { jy, jm, jd } = gregorianToJalali(
+    now.getFullYear(),
+    now.getMonth() + 1,
+    now.getDate()
+  );
+  const yy = String(jy).slice(-2).padStart(2, '0');
+  const mm = String(jm).padStart(2, '0');
+  const dd = String(jd).padStart(2, '0');
+  let rand = '';
+  for (let i = 0; i < 3; i++) {
+    rand +=
+      INVITE_CODE_ALPHABET[
+        Math.floor(Math.random() * INVITE_CODE_ALPHABET.length)
+      ];
+  }
+  const cleanPrefix = (prefix || 'H')
+    .toUpperCase()
+    .replace(/[^A-Z]/g, '')
+    .slice(0, 3) || 'H';
+  return `${cleanPrefix}${yy}${mm}${dd}-${rand}`;
 }
 
 /**
  * Smart Invite Code & URL Parser:
  * Accepts any of:
- * - "HAM-2525", "ham2525", "HAM 2525", "HAM-۲۵۲۵"
- * - Full URLs like "https://hamhesab.pages.dev/?invite=HAM-2525" or "https://hamhesab.pages.dev/?invite=HAM-2525&g=..."
- * Returns the normalized invite code (e.g. "HAM-2525") and any embedded group token (`g`).
+ * - New short date-based codes: "H050920-7K3", "H0509207K3", "HAM-050920-7K3"
+ * - Legacy codes: "HAM-2525", "ham2525", "HAM 2525", "HAM-۲۵۲۵"
+ * - Full URLs like "https://hamhesab.pages.dev/?invite=H050920-7K3"
  */
 export function parseInviteInput(rawInput: string): {
   inviteCode: string;
@@ -782,17 +803,30 @@ export function parseInviteInput(rawInput: string): {
     }
   }
 
-  // Extract standard pattern like HAM-2525, TRIP-4829, HOME-1234, or HAM2525
-  const codePattern = candidate.toUpperCase().match(/([A-Z]{2,6})\s*[-_]?\s*(\d{3,6})/);
-  if (codePattern) {
+  const upperCandidate = candidate.toUpperCase();
+
+  // 1. New compact date-based pattern: e.g. H050920-7K3 or HAM-050920-7K3
+  const dateCodePattern = upperCandidate.match(
+    /([A-Z]{1,4})\s*[-_]?\s*(\d{6})\s*[-_]?\s*([A-Z0-9]{2,5})/
+  );
+  if (dateCodePattern) {
     return {
-      inviteCode: `${codePattern[1]}-${codePattern[2]}`,
+      inviteCode: `${dateCodePattern[1]}${dateCodePattern[2]}-${dateCodePattern[3]}`,
+      embeddedGroupToken,
+    };
+  }
+
+  // 2. Legacy pattern: e.g. HAM-2525, TRIP-4829, HOME-1234, or HAM2525
+  const legacyPattern = upperCandidate.match(/([A-Z]{2,6})\s*[-_]?\s*(\d{3,6})/);
+  if (legacyPattern) {
+    return {
+      inviteCode: `${legacyPattern[1]}-${legacyPattern[2]}`,
       embeddedGroupToken,
     };
   }
 
   return {
-    inviteCode: candidate.toUpperCase().replace(/\s+/g, ''),
+    inviteCode: upperCandidate.replace(/\s+/g, ''),
     embeddedGroupToken,
   };
 }

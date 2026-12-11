@@ -4,6 +4,8 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   BarChart3,
+  ChevronDown,
+  ChevronUp,
   Minus,
   PieChart as PieChartIcon,
   Receipt,
@@ -143,7 +145,8 @@ export const AnalyticsAndRecurringView: React.FC<
       ? selectedAdminMemberId
       : 'all';
 
-  // Annual & Monthly Trend state
+  // Annual & Monthly Trend + 2-Month Comparison collapsed by default (optional for household expenses)
+  const [showMonthlyComparison, setShowMonthlyComparison] = useState(false);
   const [selectedYear, setSelectedYear] = useState<string>(defaultYear);
   const [trendCategoryFilter, setTrendCategoryFilter] = useState<string>('all');
   const [trendChartType, setTrendChartType] = useState<'bar' | 'line'>('bar');
@@ -783,73 +786,100 @@ export const AnalyticsAndRecurringView: React.FC<
         )}
       </div>
 
-      {/* 4. Monthly & Annual Comparison Reports (روند ماهانه و مقایسه سالانه) */}
+      {/* 4. Optional Monthly Trend & Two-Month Comparison (Hidden by default; opt-in for household expenses) */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-5 w-full min-w-0 overflow-hidden">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-100 dark:border-slate-800 pb-3.5 min-w-0">
+        <div
+          className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0 ${
+            showMonthlyComparison
+              ? 'border-b border-stone-100 dark:border-slate-800 pb-3.5'
+              : ''
+          }`}
+        >
           <div className="min-w-0">
             <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
               <BarChart3 className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
-              <span className="truncate">روند ماهانه و مقایسه سالانه</span>
+              <span className="truncate">مقایسه دو ماه اخیر و روند ماهانه</span>
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-              نمودار مخارج ماه ۱ تا ۱۲ و مقایسه تغییرات بین دو ماه
+              مناسب برای مخارج ماهانه و هزینه‌های خانه (اختیاری)
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 max-w-full">
-            <select
-              value={selectedYear}
-              onChange={(e) => setSelectedYear(e.target.value)}
-              aria-label="انتخاب سال"
-              className="min-h-[36px] px-2.5 py-1 rounded-xl bg-stone-100 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-200"
-            >
-              {PERSIAN_YEARS.map((y) => (
-                <option key={y.year} value={y.year}>
-                  {y.label}
-                </option>
-              ))}
-            </select>
-
-            <select
-              value={trendCategoryFilter}
-              onChange={(e) => setTrendCategoryFilter(e.target.value)}
-              aria-label="فیلتر دسته‌بندی روند سالانه"
-              className="min-h-[36px] max-w-[145px] truncate px-2.5 py-1 rounded-xl bg-stone-100 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200"
-            >
-              <option value="all">همه دسته‌ها</option>
-              {groupCategories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.iconName} {cat.nameFa}
-                </option>
-              ))}
-            </select>
-
-            <div className="flex items-center gap-1 p-1 bg-stone-100 dark:bg-slate-800 rounded-xl">
-              <button
-                type="button"
-                onClick={() => setTrendChartType('bar')}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                  trendChartType === 'bar'
-                    ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-400 shadow-xs'
-                    : 'text-slate-500'
-                }`}
-              >
-                ستونی
-              </button>
-              <button
-                type="button"
-                onClick={() => setTrendChartType('line')}
-                className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
-                  trendChartType === 'line'
-                    ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-400 shadow-xs'
-                    : 'text-slate-500'
-                }`}
-              >
-                خطی
-              </button>
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowMonthlyComparison((prev) => !prev)}
+            className={`self-start sm:self-auto min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              showMonthlyComparison
+                ? 'bg-teal-600 text-white hover:bg-teal-700'
+                : 'bg-stone-100 dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-teal-950/40 text-slate-700 dark:text-slate-200 hover:text-teal-700 dark:hover:text-teal-400'
+            }`}
+          >
+            <span>
+              {showMonthlyComparison ? 'بستن نمودار و مقایسه' : 'نمایش نمودار و مقایسه'}
+            </span>
+            {showMonthlyComparison ? (
+              <ChevronUp className="w-4 h-4 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 shrink-0" />
+            )}
+          </button>
         </div>
+
+        {showMonthlyComparison && (
+          <div className="space-y-5 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 max-w-full">
+              <select
+                value={selectedYear}
+                onChange={(e) => setSelectedYear(e.target.value)}
+                aria-label="انتخاب سال"
+                className="min-h-[36px] px-2.5 py-1 rounded-xl bg-stone-100 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-200"
+              >
+                {PERSIAN_YEARS.map((y) => (
+                  <option key={y.year} value={y.year}>
+                    {y.label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={trendCategoryFilter}
+                onChange={(e) => setTrendCategoryFilter(e.target.value)}
+                aria-label="فیلتر دسته‌بندی روند سالانه"
+                className="min-h-[36px] max-w-[145px] truncate px-2.5 py-1 rounded-xl bg-stone-100 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200"
+              >
+                <option value="all">همه دسته‌ها</option>
+                {groupCategories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.iconName} {cat.nameFa}
+                  </option>
+                ))}
+              </select>
+
+              <div className="flex items-center gap-1 p-1 bg-stone-100 dark:bg-slate-800 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => setTrendChartType('bar')}
+                  className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                    trendChartType === 'bar'
+                      ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-400 shadow-xs'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  ستونی
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTrendChartType('line')}
+                  className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-colors cursor-pointer ${
+                    trendChartType === 'line'
+                      ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-400 shadow-xs'
+                      : 'text-slate-500'
+                  }`}
+                >
+                  خطی
+                </button>
+              </div>
+            </div>
 
         {/* 12-Month Recharts Trend Chart (Numeric Months ۱..۱۲ on X-Axis for Crisp Mobile Fit) */}
         <div className="space-y-3 min-w-0">
@@ -1184,6 +1214,8 @@ export const AnalyticsAndRecurringView: React.FC<
             </div>
           )}
         </div>
+          </div>
+        )}
       </div>
     </div>
   );
