@@ -1,6 +1,6 @@
 {
   "packageId": "com.hamhesab.app",
-  "host": "ba843550.hamhesab.pages.dev",
+  "host": "hamhesab.pages.dev",
   "name": "هم‌حساب",
   "launcherName": "هم‌حساب",
   "display": "standalone",
@@ -13,18 +13,18 @@
   "backgroundColor": "#fafaf9",
   "enableNotifications": true,
   "startUrl": "/",
-  "iconUrl": "https://ba843550.hamhesab.pages.dev/pwa-512x512.png",
-  "maskableIconUrl": "https://ba843550.hamhesab.pages.dev/pwa-512x512.png",
+  "iconUrl": "https://hamhesab.pages.dev/pwa-512x512.png",
+  "maskableIconUrl": "https://hamhesab.pages.dev/pwa-512x512.png",
   "splashScreenFadeOutDuration": 300,
   "signingKey": {
     "path": "./android.keystore",
     "alias": "hamhesab"
   },
-  "appVersionName": "1.1.0",
-  "appVersionCode": 2,
+  "appVersionName": "1.2.0",
+  "appVersionCode": 3,
   "shortcuts": [],
   "generatorApp": "bubblewrap-cli",
-  "webManifestUrl": "https://ba843550.hamhesab.pages.dev/manifest.webmanifest",
+  "webManifestUrl": "https://hamhesab.pages.dev/manifest.webmanifest",
   "fallbackType": "customtabs",
   "features": {},
   "alphaDependencies": {
@@ -33,13 +33,13 @@
   "enableSiteSettingsShortcut": true,
   "isChromeOSOnly": false,
   "isMetaQuest": false,
-  "fullScopeUrl": "https://ba843550.hamhesab.pages.dev/",
+  "fullScopeUrl": "https://hamhesab.pages.dev/",
   "minSdkVersion": 21,
   "orientation": "portrait",
   "fingerprints": [],
   "additionalTrustedOrigins": [
-    "https://hamhesab.pages.dev"
+    "https://ba843550.hamhesab.pages.dev"
   ],
   "retainedBundles": [],
-  "appVersion": "1.1.0"
+  "appVersion": "1.2.0"
 }
