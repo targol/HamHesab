@@ -53,6 +53,8 @@ import {
   generateInviteCode,
   getCategoryMeta,
   getGroupCategories,
+  normalizeNumericInput,
+  parseFlexibleNumber,
   stripDiscriminatorTag,
   encodeGroupInviteToken,
 } from '../utils/formatters';
@@ -345,7 +347,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
     e.preventDefault();
     if (!newMemberName.trim() || group.isArchived) return;
 
-    const parsedShares = Math.max(0.1, Number(newMemberShares) || 1);
+    const parsedShares = Math.max(0.1, parseFlexibleNumber(newMemberShares) || 1);
     const newMember: Member = {
       id: `m-${Date.now()}`,
       name: newMemberName.trim(),
@@ -356,7 +358,24 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
       defaultShares: parsedShares,
     };
 
-    const nextMembers = [...group.members, newMember];
+    const nextActiveCount =
+      group.members.filter((m) => !m.isArchived).length + 1;
+    const equalPct = Number((100 / Math.max(1, nextActiveCount)).toFixed(2));
+    let runningPct = 0;
+    const activeAddedIndex = nextActiveCount - 1;
+    let activeIdx = 0;
+
+    const nextMembers = [...group.members, newMember].map((m) => {
+      if (m.isArchived) return m;
+      const isLastActive = activeIdx === activeAddedIndex;
+      const pct = isLastActive
+        ? Number((100 - runningPct).toFixed(2))
+        : equalPct;
+      runningPct += pct;
+      activeIdx++;
+      return { ...m, defaultPercentage: pct };
+    });
+
     onUpdateGroup(
       { ...group, members: nextMembers },
       `عضو دستی «${newMember.name}» با سهم پیش‌فرض ${parsedShares} را به گروه اضافه کرد.`
@@ -434,8 +453,9 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
     rawVal: string
   ) => {
     if (group.isArchived) return;
-    setShareDrafts((prev) => ({ ...prev, [memberId]: rawVal }));
-    const parsed = parseFloat(rawVal);
+    const cleaned = normalizeNumericInput(rawVal);
+    setShareDrafts((prev) => ({ ...prev, [memberId]: cleaned }));
+    const parsed = parseFloat(cleaned);
     if (Number.isNaN(parsed)) return;
     const safeShares = Math.max(0, Number(parsed.toFixed(2)));
     const nextMembers = group.members.map((m) =>
@@ -450,7 +470,8 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
   ) => {
     if (group.isArchived) return;
 
-    const parsed = parseFloat(rawVal);
+    const cleaned = normalizeNumericInput(rawVal);
+    const parsed = parseFloat(cleaned);
     const isTwoPersonGroup =
       activeGroupMembers.length === 2 &&
       activeGroupMembers.some((m) => m.id === memberId);
@@ -458,7 +479,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
       ? activeGroupMembers.find((m) => m.id !== memberId)
       : undefined;
 
-    if (rawVal.trim() === '') {
+    if (cleaned.trim() === '') {
       setPercentageDrafts((prev) => {
         const next = { ...prev, [memberId]: '' };
         if (otherMember) {
@@ -478,7 +499,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
     }
 
     if (Number.isNaN(parsed)) {
-      setPercentageDrafts((prev) => ({ ...prev, [memberId]: rawVal }));
+      setPercentageDrafts((prev) => ({ ...prev, [memberId]: cleaned }));
       return;
     }
 
@@ -488,7 +509,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
       : undefined;
 
     setPercentageDrafts((prev) => {
-      const next = { ...prev, [memberId]: rawVal };
+      const next = { ...prev, [memberId]: cleaned };
       if (otherMember && otherPct !== undefined) {
         next[otherMember.id] = String(otherPct);
       }
@@ -757,11 +778,13 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
               <div className="flex items-center gap-1 bg-white dark:bg-slate-900 px-2.5 py-1 rounded-xl border border-stone-200 dark:border-slate-700 min-h-[38px]">
                 <span className="text-[11px] text-slate-500">سهم پیش‌فرض:</span>
                 <input
-                  type="number"
-                  step="0.5"
-                  min="0.1"
+                  type="text"
+                  inputMode="decimal"
+                  dir="ltr"
                   value={newMemberShares}
-                  onChange={(e) => setNewMemberShares(e.target.value)}
+                  onChange={(e) =>
+                    setNewMemberShares(normalizeNumericInput(e.target.value))
+                  }
                   className="w-12 text-xs font-bold tabular-nums text-center bg-transparent focus:outline-none"
                 />
               </div>
@@ -851,9 +874,9 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                           سهم:
                         </span>
                         <input
-                          type="number"
-                          step="any"
-                          min="0"
+                          type="text"
+                          inputMode="decimal"
+                          dir="ltr"
                           disabled={Boolean(group.isArchived)}
                           value={
                             shareDrafts[m.id] !== undefined
@@ -886,10 +909,9 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                           درصد:
                         </span>
                         <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          max="100"
+                          type="text"
+                          inputMode="decimal"
+                          dir="ltr"
                           disabled={Boolean(group.isArchived)}
                           value={
                             percentageDrafts[m.id] !== undefined

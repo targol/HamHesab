@@ -1,6 +1,6 @@
-// Network-First Service Worker for HamHesab PWA (v1.3.0)
+// Network-First Service Worker for HamHesab PWA (v1.3.1)
 // Clears any old Workbox precache so Cloudflare Pages deployments always load immediately.
-const CACHE_NAME = 'hamhesab-runtime-v1.3.0';
+const CACHE_NAME = 'hamhesab-runtime-v1.3.1';
 
 self.addEventListener('install', () => {
   self.skipWaiting();

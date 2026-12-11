@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeftRight,
@@ -55,6 +55,14 @@ interface TransactionModalProps {
   ) => void;
 }
 
+function getLocalTodayIso(): string {
+  const dt = new Date();
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
 export const TransactionModal: React.FC<TransactionModalProps> = ({
   isOpen,
   onClose,
@@ -78,11 +86,14 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const [amountStr, setAmountStr] = useState('');
   const [currency, setCurrency] = useState<CurrencyCode>(group.baseCurrency);
   const [exchangeRateStr, setExchangeRateStr] = useState('1');
-  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(() => getLocalTodayIso());
   const [persianMonthKey, setPersianMonthKey] = useState(() =>
-    dateToPersianMonthKey(new Date().toISOString().slice(0, 10))
+    dateToPersianMonthKey(getLocalTodayIso())
   );
   const [note, setNote] = useState('');
+  const [submitAttemptError, setSubmitAttemptError] = useState<string | null>(
+    null
+  );
 
   // Quick Add Category Inline state
   const [showQuickAddCat, setShowQuickAddCat] = useState(false);
@@ -109,13 +120,39 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
     Record<string, string>
   >({});
 
+  // Track initialization so background 20s cloud polling NEVER wipes out an open form
+  const initializedKeyRef = useRef<string | null>(null);
+  const activeMemberIdsKey = activeMembers.map((m) => m.id).join(',');
+
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      initializedKeyRef.current = null;
+      return;
+    }
+
+    const sessionKey = `${group.id}|${editingTransaction?.id || 'new'}|${
+      prefillTransfer
+        ? `${prefillTransfer.fromMemberId}-${prefillTransfer.toMemberId}-${prefillTransfer.amountBase}`
+        : 'none'
+    }`;
+
+    if (initializedKeyRef.current === sessionKey) {
+      return;
+    }
+    initializedKeyRef.current = sessionKey;
+
     setShowQuickAddCat(false);
     setNewCatName('');
+    setSubmitAttemptError(null);
 
-    const todayIso = new Date().toISOString().slice(0, 10);
+    const todayIso = getLocalTodayIso();
     const todayMonthKey = dateToPersianMonthKey(todayIso);
+
+    const validDefaultPayerId =
+      activeMembers.find((m) => m.id === group.activeMemberId)?.id ||
+      activeMembers[0]?.id ||
+      singleMember?.id ||
+      '';
 
     if (editingTransaction) {
       setTxType(editingTransaction.type);
@@ -144,10 +181,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       } else {
         setIsMultiPayer(false);
         setSinglePayerId(
-          editingTransaction.payers[0]?.memberId ||
-            group.activeMemberId ||
-            singleMember?.id ||
-            ''
+          editingTransaction.payers[0]?.memberId || validDefaultPayerId
         );
         setMultiPayerAmounts({});
       }
@@ -197,7 +231,6 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setSinglePayerId(prefillTransfer.fromMemberId);
       setTransferToMemberId(prefillTransfer.toMemberId);
     } else {
-      // Fresh transaction defaults: pre-fill split using each participating member's default share (defaultShares ?? 1)
       setTxType('expense');
       setTitle('');
       setCategory('food');
@@ -208,12 +241,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       setPersianMonthKey(todayMonthKey);
       setNote('');
       setIsMultiPayer(false);
-      setSinglePayerId(
-        group.activeMemberId || activeMembers[0]?.id || singleMember?.id || ''
-      );
+      setSinglePayerId(validDefaultPayerId);
 
       const otherMember =
-        activeMembers.find((m) => m.id !== group.activeMemberId) ||
+        activeMembers.find((m) => m.id !== validDefaultPayerId) ||
         activeMembers[0];
       setTransferToMemberId(otherMember?.id || '');
 
@@ -230,7 +261,45 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       });
       setCustomSplitValues(initialCustom);
     }
-  }, [isOpen, editingTransaction, prefillTransfer, group, activeMembers, singleMember]);
+  }, [
+    isOpen,
+    group.id,
+    group.activeMemberId,
+    group.baseCurrency,
+    editingTransaction,
+    prefillTransfer,
+    activeMemberIdsKey,
+  ]);
+
+  // Keep payer and split member lists valid if members were added/changed
+  useEffect(() => {
+    if (!isOpen || activeMembers.length === 0) return;
+
+    const activeIdSet = new Set(activeMembers.map((m) => m.id));
+    if (!singlePayerId || !activeIdSet.has(singlePayerId)) {
+      const fallback =
+        activeMembers.find((m) => m.id === group.activeMemberId)?.id ||
+        activeMembers[0].id;
+      setSinglePayerId(fallback);
+    }
+
+    if (
+      activeMembers.length >= 2 &&
+      (!transferToMemberId ||
+        !activeIdSet.has(transferToMemberId) ||
+        transferToMemberId === singlePayerId)
+    ) {
+      const other = activeMembers.find((m) => m.id !== singlePayerId);
+      if (other) setTransferToMemberId(other.id);
+    }
+  }, [
+    isOpen,
+    activeMemberIdsKey,
+    activeMembers,
+    group.activeMemberId,
+    singlePayerId,
+    transferToMemberId,
+  ]);
 
   const handleDateChange = (nextDate: string) => {
     setDate(nextDate);
@@ -272,38 +341,104 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
       : Math.max(0.0001, parseFlexibleNumber(exchangeRateStr) || 1);
   const baseAmount = Math.round(numericAmount * numericRate);
 
+  const distributeExactEvenly = (
+    total: number,
+    memberIds: string[]
+  ): Record<string, string> => {
+    const out: Record<string, string> = {};
+    const count = memberIds.length;
+    if (count === 0) return out;
+    const isInteger = total >= 1000;
+    const roundFn = (v: number) =>
+      isInteger ? Math.round(v) : Number(v.toFixed(2));
+    const each = roundFn(total / count);
+    let running = 0;
+    memberIds.forEach((id, idx) => {
+      if (idx === count - 1) {
+        out[id] = String(Math.max(0, roundFn(total - running)));
+      } else {
+        out[id] = String(each);
+        running += each;
+      }
+    });
+    return out;
+  };
+
+  const distributePercentagesEvenly = (
+    memberIds: string[]
+  ): Record<string, string> => {
+    const out: Record<string, string> = {};
+    const count = memberIds.length;
+    if (count === 0) return out;
+
+    // Only use saved defaultPercentage values if they belong to all selected members AND sum cleanly to 100%
+    if (memberIds.length === activeMembers.length) {
+      const savedPcts = memberIds.map((id) => {
+        const m = group.members.find((item) => item.id === id);
+        return m?.defaultPercentage ?? 0;
+      });
+      const savedSum = savedPcts.reduce((acc, v) => acc + v, 0);
+      const allPositive = savedPcts.every((v) => v > 0);
+      if (allPositive && Math.abs(savedSum - 100) <= 0.1) {
+        memberIds.forEach((id, idx) => {
+          out[id] = String(savedPcts[idx]);
+        });
+        return out;
+      }
+    }
+
+    const basePct = Number((100 / count).toFixed(2));
+    let running = 0;
+    memberIds.forEach((id, idx) => {
+      if (idx === count - 1) {
+        out[id] = String(Number((100 - running).toFixed(2)));
+      } else {
+        out[id] = String(basePct);
+        running += basePct;
+      }
+    });
+    return out;
+  };
+
   const handleSplitMethodChange = (newMethod: SplitMethod) => {
     setSplitMethod(newMethod);
-    const updated: Record<string, string> = {};
-    const count = Math.max(1, selectedSplitMemberIds.length);
+    setSubmitAttemptError(null);
 
-    selectedSplitMemberIds.forEach((id) => {
-      const member = group.members.find((m) => m.id === id);
-      if (newMethod === 'percentage') {
-        if (
-          selectedSplitMemberIds.length === activeMembers.length &&
-          member?.defaultPercentage !== undefined &&
-          member.defaultPercentage > 0
-        ) {
-          updated[id] = String(member.defaultPercentage);
-        } else {
-          updated[id] = String(Number((100 / count).toFixed(1)));
-        }
-      } else if (newMethod === 'shares') {
+    const effectiveIds =
+      selectedSplitMemberIds.length > 0
+        ? selectedSplitMemberIds
+        : activeMembers.map((m) => m.id);
+    if (selectedSplitMemberIds.length === 0 && effectiveIds.length > 0) {
+      setSelectedSplitMemberIds(effectiveIds);
+    }
+
+    if (newMethod === 'percentage') {
+      setCustomSplitValues(distributePercentagesEvenly(effectiveIds));
+      return;
+    }
+
+    if (newMethod === 'exact') {
+      setCustomSplitValues(distributeExactEvenly(numericAmount, effectiveIds));
+      return;
+    }
+
+    if (newMethod === 'shares') {
+      const updated: Record<string, string> = {};
+      effectiveIds.forEach((id) => {
+        const member = group.members.find((m) => m.id === id);
         const shareVal =
           member?.defaultShares !== undefined && member.defaultShares > 0
             ? member.defaultShares
             : 1;
         updated[id] = String(shareVal);
-      } else if (newMethod === 'exact') {
-        updated[id] = String(Math.round(numericAmount / count));
-      }
-    });
-    setCustomSplitValues(updated);
+      });
+      setCustomSplitValues(updated);
+    }
   };
 
   const applyDefaultMemberShares = () => {
     setSplitMethod('shares');
+    setSubmitAttemptError(null);
     setSelectedSplitMemberIds(activeMembers.map((m) => m.id));
     const updated: Record<string, string> = {};
     activeMembers.forEach((m) => {
@@ -317,6 +452,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   };
 
   const toggleSplitMember = (memberId: string) => {
+    setSubmitAttemptError(null);
     setSelectedSplitMemberIds((prev) => {
       const next = prev.includes(memberId)
         ? prev.filter((id) => id !== memberId)
@@ -336,7 +472,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           const [firstId, secondId] = next;
           const firstVal = parseFlexibleNumber(updated[firstId] ?? '0');
           if (splitMethod === 'percentage') {
-            const clampedFirst = Math.max(0, Math.min(100, Number(firstVal.toFixed(2))));
+            const clampedFirst = Math.max(
+              0,
+              Math.min(100, Number(firstVal.toFixed(2)))
+            );
             updated[firstId] = String(clampedFirst);
             updated[secondId] = String(
               Math.max(0, Math.min(100, Number((100 - clampedFirst).toFixed(2))))
@@ -357,22 +496,39 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   const handleAmountChange = (rawAmountStr: string) => {
     const cleaned = normalizeNumericInput(rawAmountStr);
     setAmountStr(cleaned);
+    setSubmitAttemptError(null);
     const nextTotal = parseFlexibleNumber(cleaned);
-    if (splitMethod === 'exact' && selectedSplitMemberIds.length === 2) {
-      const [firstId, secondId] = selectedSplitMemberIds;
+
+    if (splitMethod === 'exact' && selectedSplitMemberIds.length > 0) {
       setCustomSplitValues((prev) => {
-        const firstVal = parseFlexibleNumber(prev[firstId] ?? '0');
-        const secondVal = Math.max(0, Number((nextTotal - firstVal).toFixed(2)));
-        return {
-          ...prev,
-          [secondId]: String(secondVal),
-        };
+        const currentSum = selectedSplitMemberIds.reduce(
+          (acc, id) => acc + parseFlexibleNumber(prev[id] ?? '0'),
+          0
+        );
+        // If user chose Exact before typing an amount (all zeros), auto-distribute cleanly
+        if (currentSum <= 0 && nextTotal > 0) {
+          return distributeExactEvenly(nextTotal, selectedSplitMemberIds);
+        }
+        if (selectedSplitMemberIds.length === 2) {
+          const [firstId, secondId] = selectedSplitMemberIds;
+          const firstVal = parseFlexibleNumber(prev[firstId] ?? '0');
+          const secondVal = Math.max(
+            0,
+            Number((nextTotal - firstVal).toFixed(2))
+          );
+          return {
+            ...prev,
+            [secondId]: String(secondVal),
+          };
+        }
+        return prev;
       });
     }
   };
 
   const handleSplitValueChange = (memberId: string, rawVal: string) => {
     const cleaned = normalizeNumericInput(rawVal);
+    setSubmitAttemptError(null);
     setCustomSplitValues((prev) => {
       const next: Record<string, string> = {
         ...prev,
@@ -419,11 +575,22 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   const numericCustomValues = useMemo(() => {
     const out: Record<string, number> = {};
-    Object.entries(customSplitValues).forEach(([k, v]) => {
-      out[k] = parseFlexibleNumber(v);
+    selectedSplitMemberIds.forEach((id) => {
+      const raw = customSplitValues[id];
+      if (raw !== undefined && raw !== '') {
+        out[id] = parseFlexibleNumber(raw);
+      } else if (splitMethod === 'shares') {
+        const m = group.members.find((item) => item.id === id);
+        out[id] =
+          m?.defaultShares !== undefined && m.defaultShares > 0
+            ? m.defaultShares
+            : 1;
+      } else {
+        out[id] = 0;
+      }
     });
     return out;
-  }, [customSplitValues]);
+  }, [customSplitValues, selectedSplitMemberIds, splitMethod, group.members]);
 
   const splitCalculation = useMemo(() => {
     if (txType === 'transfer') {
@@ -431,7 +598,8 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
         return {
           splits: [],
           isValid: false,
-          errorMessage: 'برای ثبت تسویه حساب، گروه باید حداقل ۲ عضو فعال داشته باشد.',
+          errorMessage:
+            'برای ثبت تسویه حساب، گروه باید حداقل ۲ عضو فعال داشته باشد.',
         };
       }
       return {
@@ -499,7 +667,9 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           ? [{ memberId: effectivePayerId, amount: numericAmount }]
           : [],
         isValid: Boolean(effectivePayerId),
-        errorMessage: undefined,
+        errorMessage: !effectivePayerId
+          ? 'لطفاً پرداخت‌کننده را انتخاب کنید.'
+          : undefined,
       };
     }
     const entries: PayerEntry[] = [];
@@ -545,9 +715,30 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canSubmit) return;
 
-    const finalDate = date || new Date().toISOString().slice(0, 10);
+    if (!title.trim()) {
+      setSubmitAttemptError('لطفاً عنوان تراکنش را وارد کنید.');
+      return;
+    }
+    if (numericAmount <= 0) {
+      setSubmitAttemptError('لطفاً مبلغ کل را وارد کنید.');
+      return;
+    }
+    if (!payerValidation.isValid) {
+      setSubmitAttemptError(
+        payerValidation.errorMessage || 'لطفاً پرداخت‌کننده را مشخص کنید.'
+      );
+      return;
+    }
+    if (!splitCalculation.isValid) {
+      setSubmitAttemptError(
+        splitCalculation.errorMessage || 'مقادیر تقسیم بین اعضا معتبر نیست.'
+      );
+      return;
+    }
+
+    setSubmitAttemptError(null);
+    const finalDate = date || getLocalTodayIso();
     onSave(
       {
         groupId: group.id,
@@ -602,6 +793,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
 
         <form
           onSubmit={handleSubmit}
+          noValidate
           className="p-4 sm:p-5 space-y-5 overflow-y-auto overflow-x-hidden"
         >
           {/* 1. Transaction Type Segmented Control */}
@@ -612,7 +804,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             <div className="grid grid-cols-3 gap-1.5 p-1 bg-stone-100 dark:bg-slate-800/90 rounded-xl">
               <button
                 type="button"
-                onClick={() => setTxType('expense')}
+                onClick={() => {
+                  setTxType('expense');
+                  setSubmitAttemptError(null);
+                }}
                 className={`min-h-[42px] flex items-center justify-center gap-1.5 px-2 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap ${
                   txType === 'expense'
                     ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-400 shadow-xs'
@@ -624,7 +819,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setTxType('transfer')}
+                onClick={() => {
+                  setTxType('transfer');
+                  setSubmitAttemptError(null);
+                }}
                 className={`min-h-[42px] flex items-center justify-center gap-1.5 px-2 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap ${
                   txType === 'transfer'
                     ? 'bg-white dark:bg-slate-900 text-blue-700 dark:text-blue-400 shadow-xs'
@@ -636,7 +834,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setTxType('income')}
+                onClick={() => {
+                  setTxType('income');
+                  setSubmitAttemptError(null);
+                }}
                 className={`min-h-[42px] flex items-center justify-center gap-1.5 px-2 py-2 text-xs sm:text-sm font-semibold rounded-lg transition-colors whitespace-nowrap ${
                   txType === 'income'
                     ? 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-400 shadow-xs'
@@ -664,7 +865,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   type="text"
                   required
                   value={title}
-                  onChange={(e) => setTitle(e.target.value)}
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    setSubmitAttemptError(null);
+                  }}
                   placeholder={
                     txType === 'expense'
                       ? 'مثلاً: شام رستوران، خرید سوپرمارکت...'
@@ -815,7 +1019,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             )}
           </div>
 
-          {/* 4. Native Persian (Solar Hijri / Jalali) Transaction Date Picker */}
+          {/* 4. Compact Persian (Solar Hijri / Jalali) Calendar Picker */}
           <PersianDatePicker value={date} onChange={handleDateChange} />
 
           {/* 5. Payer(s), Transfer Parties, or Single-Member Group Notice */}
@@ -835,7 +1039,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   </label>
                   <select
                     value={singlePayerId}
-                    onChange={(e) => setSinglePayerId(e.target.value)}
+                    onChange={(e) => {
+                      const nextPayer = e.target.value;
+                      setSinglePayerId(nextPayer);
+                      if (nextPayer === transferToMemberId) {
+                        const alt = activeMembers.find(
+                          (m) => m.id !== nextPayer
+                        );
+                        if (alt) setTransferToMemberId(alt.id);
+                      }
+                    }}
                     className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-sm font-medium"
                   >
                     {activeMembers.map((m) => (
@@ -851,7 +1064,16 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   </label>
                   <select
                     value={transferToMemberId}
-                    onChange={(e) => setTransferToMemberId(e.target.value)}
+                    onChange={(e) => {
+                      const nextReceiver = e.target.value;
+                      setTransferToMemberId(nextReceiver);
+                      if (nextReceiver === singlePayerId) {
+                        const alt = activeMembers.find(
+                          (m) => m.id !== nextReceiver
+                        );
+                        if (alt) setSinglePayerId(alt.id);
+                      }
+                    }}
                     className="w-full min-h-[44px] px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-sm font-medium"
                   >
                     {activeMembers.map((m) => (
@@ -884,7 +1106,10 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                   {txType === 'expense' && (
                     <button
                       type="button"
-                      onClick={() => setIsMultiPayer((prev) => !prev)}
+                      onClick={() => {
+                        setIsMultiPayer((prev) => !prev);
+                        setSubmitAttemptError(null);
+                      }}
                       className="text-xs font-medium text-teal-700 dark:text-teal-400 hover:underline"
                     >
                       {isMultiPayer ? 'پرداخت تکی' : 'چند پرداخت‌کننده'}
@@ -921,12 +1146,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
                           dir="ltr"
                           placeholder="0"
                           value={multiPayerAmounts[m.id] || ''}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            setSubmitAttemptError(null);
                             setMultiPayerAmounts((prev) => ({
                               ...prev,
                               [m.id]: normalizeNumericInput(e.target.value),
-                            }))
-                          }
+                            }));
+                          }}
                           className="w-36 min-h-[38px] px-3 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-sm tabular-nums text-left"
                         />
                       </div>
@@ -1087,6 +1313,13 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             />
           </div>
 
+          {submitAttemptError && (
+            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{submitAttemptError}</span>
+            </div>
+          )}
+
           {/* Submit Footer — Concise single-word submit label ("ثبت" / "ذخیره") */}
           <div className="flex items-center justify-end gap-3 pt-3 border-t border-stone-200 dark:border-slate-800">
             <button
@@ -1098,8 +1331,11 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
             </button>
             <button
               type="submit"
-              disabled={!canSubmit}
-              className="min-h-[44px] px-7 py-2.5 rounded-xl text-sm font-bold bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white transition-colors shadow-xs cursor-pointer"
+              className={`min-h-[44px] px-7 py-2.5 rounded-xl text-sm font-bold text-white transition-colors shadow-xs cursor-pointer ${
+                canSubmit
+                  ? 'bg-teal-600 hover:bg-teal-700'
+                  : 'bg-teal-600/70 hover:bg-teal-600'
+              }`}
             >
               {editingTransaction ? 'ذخیره' : 'ثبت'}
             </button>
