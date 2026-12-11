@@ -44,6 +44,7 @@ import {
   calculateMonthOverMonthComparison,
   getTransactionMonthKey,
 } from '../utils/financeEngine';
+import { UserAvatar } from './UserAvatar';
 
 interface AnalyticsAndRecurringViewProps {
   group: Group;
@@ -456,9 +457,10 @@ export const AnalyticsAndRecurringView: React.FC<
                         : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-stone-200 dark:border-slate-700'
                     }`}
                   >
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: m.avatarColor || '#0d9488' }}
+                    <UserAvatar
+                      name={m.name}
+                      avatarValue={m.avatarColor}
+                      size="xs"
                     />
                     <span className="truncate max-w-[110px]">{label}</span>
                   </button>
@@ -548,14 +550,11 @@ export const AnalyticsAndRecurringView: React.FC<
                 >
                   <div className="flex items-center justify-between gap-2 min-w-0">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="w-7 h-7 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0"
-                        style={{
-                          backgroundColor: item.member.avatarColor || '#0d9488',
-                        }}
-                      >
-                        {(item.member.name || 'ک')[0]}
-                      </span>
+                      <UserAvatar
+                        name={item.member.name}
+                        avatarValue={item.member.avatarColor}
+                        size="sm"
+                      />
                       <span className="font-bold text-sm text-slate-900 dark:text-slate-100 truncate">
                         {item.displayName}
                       </span>

@@ -170,3 +170,23 @@ CREATE TABLE IF NOT EXISTS notifications (
 );
 
 CREATE INDEX IF NOT EXISTS idx_notifications_recipient ON notifications(recipient_user_id, is_read);
+
+-- 10. Anonymous Active Devices Analytics table (Privacy-preserving device & platform metrics)
+CREATE TABLE IF NOT EXISTS analytics_devices (
+  device_id TEXT PRIMARY KEY,
+  platform TEXT NOT NULL CHECK (platform IN ('twa_apk', 'pwa', 'web')),
+  first_seen_at TEXT NOT NULL,
+  last_seen_at TEXT NOT NULL,
+  visits INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE INDEX IF NOT EXISTS idx_analytics_devices_last_seen ON analytics_devices(last_seen_at);
+CREATE INDEX IF NOT EXISTS idx_analytics_devices_platform ON analytics_devices(platform);
+
+-- 11. Generic Download / Event Counters table (e.g., direct, bazaar, google_play)
+CREATE TABLE IF NOT EXISTS analytics_counters (
+  key TEXT PRIMARY KEY,
+  value INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+

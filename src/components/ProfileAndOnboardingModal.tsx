@@ -23,7 +23,7 @@ import {
   generateUUID,
 } from '../utils/formatters';
 import { notificationService } from '../services/notificationService';
-import { PWAInstallButton } from './PWAInstallButton';
+import { ANIMATED_AVATARS, UserAvatar } from './UserAvatar';
 import {
   APP_VERSION_CODE,
   APP_VERSION_NAME,
@@ -201,12 +201,12 @@ export const ProfileAndOnboardingModal: React.FC<
         <form onSubmit={handleSubmit} className="p-5 space-y-5">
           {/* Identity Card Preview */}
           <div className="p-4 rounded-2xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700 flex items-center gap-3.5 min-w-0">
-            <div
-              className="w-12 h-12 rounded-full flex items-center justify-center text-white font-extrabold text-lg shrink-0 shadow-xs"
-              style={{ backgroundColor: avatarColor }}
-            >
-              {(displayName.trim() || 'ک')[0]}
-            </div>
+            <UserAvatar
+              name={displayName.trim() || 'ک'}
+              avatarValue={avatarColor}
+              size="lg"
+              className="shadow-xs"
+            />
             <div className="space-y-1 min-w-0 flex-1">
               <div className="flex items-center gap-2 min-w-0">
                 <span className="font-extrabold text-base text-slate-900 dark:text-slate-100 truncate">
@@ -257,38 +257,75 @@ export const ProfileAndOnboardingModal: React.FC<
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-2">
-              رنگ نماد پروفایل
-            </label>
-            <div className="flex flex-wrap items-center gap-2.5">
-              {AVATAR_COLORS.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => setAvatarColor(c.hex)}
-                  className="w-9 h-9 rounded-full flex items-center justify-center text-white transition-transform active:scale-95"
-                  style={{ backgroundColor: c.hex }}
-                  title={c.label}
-                  aria-label={c.label}
-                >
-                  {avatarColor === c.hex && <Check className="w-4 h-4" />}
-                </button>
-              ))}
+          <div className="space-y-3.5">
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-2">
+                رنگ نماد پروفایل
+              </label>
+              <div className="flex flex-wrap items-center gap-2.5">
+                {AVATAR_COLORS.map((c) => {
+                  const isSelected = avatarColor === c.hex;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setAvatarColor(c.hex)}
+                      className={`w-9 h-9 rounded-full flex items-center justify-center text-white transition-transform active:scale-95 cursor-pointer ${
+                        isSelected
+                          ? 'ring-2 ring-offset-2 ring-teal-600 dark:ring-offset-slate-900 scale-105'
+                          : 'hover:scale-105'
+                      }`}
+                      style={{ backgroundColor: c.hex }}
+                      title={c.label}
+                      aria-label={c.label}
+                    >
+                      {isSelected && <Check className="w-4 h-4" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-2">
+                آواتارهای انیمیشنی و آیکونیک
+              </label>
+              <div className="grid grid-cols-4 gap-2">
+                {ANIMATED_AVATARS.map((item) => {
+                  const isSelected = avatarColor === item.value;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setAvatarColor(item.value)}
+                      className={`p-2 rounded-xl border flex flex-col items-center justify-center gap-1 transition-all cursor-pointer ${
+                        isSelected
+                          ? 'bg-teal-50 dark:bg-teal-950/40 border-teal-600 dark:border-teal-500 ring-1 ring-teal-600'
+                          : 'bg-stone-50 dark:bg-slate-800/60 border-stone-200 dark:border-slate-700 hover:border-teal-400'
+                      }`}
+                      title={item.label}
+                      aria-label={`آواتار ${item.label}`}
+                    >
+                      <UserAvatar
+                        name={displayName}
+                        avatarValue={item.value}
+                        size="md"
+                        className="shadow-2xs"
+                      />
+                      <span className="text-[10px] font-semibold text-slate-600 dark:text-slate-300 truncate max-w-full">
+                        {item.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
-          {/* App Settings: PWA Install Button (Exclusively here!) & Theme Toggle */}
+          {/* App Settings: Theme Toggle & Browser Notifications */}
           <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800/50 border border-stone-200 dark:border-slate-700 space-y-3 min-w-0">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0">
-              <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                نصب نسخه وب‌اپلیکیشن (PWA)
-              </div>
-              <PWAInstallButton />
-            </div>
-
             {onToggleTheme && (
-              <div className="pt-2.5 border-t border-stone-200/70 dark:border-slate-700/70 flex items-center justify-between gap-3 min-w-0">
+              <div className="flex items-center justify-between gap-3 min-w-0">
                 <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
                   حالت نمایش برنامه
                 </div>
@@ -312,7 +349,13 @@ export const ProfileAndOnboardingModal: React.FC<
               </div>
             )}
 
-            <div className="pt-2.5 border-t border-stone-200/70 dark:border-slate-700/70 flex items-center justify-between gap-3 min-w-0">
+            <div
+              className={`${
+                onToggleTheme
+                  ? 'pt-2.5 border-t border-stone-200/70 dark:border-slate-700/70 '
+                  : ''
+              }flex items-center justify-between gap-3 min-w-0`}
+            >
               <div className="flex items-center gap-2 min-w-0">
                 <Bell className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
                 <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">

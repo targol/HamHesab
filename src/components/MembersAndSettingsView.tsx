@@ -65,6 +65,7 @@ import {
   isCategoryUsedInGroup,
 } from '../utils/financeEngine';
 import { CurrencySelect } from './CurrencySelect';
+import { UserAvatar } from './UserAvatar';
 
 interface MembersAndSettingsViewProps {
   group: Group;
@@ -867,14 +868,11 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                       onClick={() => handleAddKnownContactMember(contact)}
                       className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 hover:bg-teal-600 hover:text-white dark:hover:bg-teal-600 border border-stone-200 dark:border-slate-700 text-xs font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-2 transition-colors cursor-pointer"
                     >
-                      <span
-                        className="w-5 h-5 rounded-full flex items-center justify-center text-white text-[10px] font-extrabold shrink-0"
-                        style={{
-                          backgroundColor: contact.avatarColor || '#0d9488',
-                        }}
-                      >
-                        {(contact.name || 'ک')[0]}
-                      </span>
+                      <UserAvatar
+                        name={contact.name}
+                        avatarValue={contact.avatarColor}
+                        size="xs"
+                      />
                       <span className="truncate max-w-[130px]">
                         {contact.name}
                       </span>
@@ -958,14 +956,11 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                     {/* Row 1: Avatar + Identity (right) & Admin/Archive Actions (left) */}
                     <div className="flex items-start justify-between gap-2.5 min-w-0">
                       <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                        <div
-                          className="w-9 h-9 rounded-full flex items-center justify-center text-white text-xs font-extrabold shrink-0"
-                          style={{
-                            backgroundColor: m.avatarColor || '#0d9488',
-                          }}
-                        >
-                          {(m.name || 'ک')[0]}
-                        </div>
+                        <UserAvatar
+                          name={m.name}
+                          avatarValue={m.avatarColor}
+                          size="md"
+                        />
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
                             <span className="font-bold text-sm text-slate-900 dark:text-slate-100 truncate max-w-full">

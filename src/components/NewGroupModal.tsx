@@ -13,6 +13,7 @@ import {
 } from '../utils/formatters';
 import { distributeHighPrecisionPercentages } from '../utils/financeEngine';
 import { CurrencySelect } from './CurrencySelect';
+import { UserAvatar } from './UserAvatar';
 
 interface NewGroupModalProps {
   isOpen: boolean;
@@ -228,14 +229,11 @@ export const NewGroupModal: React.FC<NewGroupModalProps> = ({
                           : 'bg-white dark:bg-slate-900 border-stone-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:border-teal-400'
                       }`}
                     >
-                      <span
-                        className="w-5 h-5 rounded-full flex items-center justify-center text-white text-[10px] font-extrabold shrink-0"
-                        style={{
-                          backgroundColor: contact.avatarColor || '#0d9488',
-                        }}
-                      >
-                        {(contact.name || 'ک')[0]}
-                      </span>
+                      <UserAvatar
+                        name={contact.name}
+                        avatarValue={contact.avatarColor}
+                        size="xs"
+                      />
                       <span className="truncate max-w-[120px]">
                         {contact.name}
                       </span>

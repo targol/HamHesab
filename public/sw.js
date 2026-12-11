@@ -27,8 +27,12 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
 
-  // Never cache Cloudflare D1 /api/* routes
-  if (url.pathname.startsWith('/api/')) {
+  // Never cache Cloudflare D1 /api/* routes or the private /admin panel
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname === '/admin' ||
+    url.pathname.startsWith('/admin/')
+  ) {
     return;
   }
 

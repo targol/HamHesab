@@ -1,8 +1,12 @@
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
+import {AdminDashboard} from './components/AdminDashboard.tsx';
 import './index.css';
 
-if ('serviceWorker' in navigator) {
+const pathname = window.location.pathname.replace(/\/+$/, '') || '/';
+const isAdminRoute = pathname === '/admin';
+
+if (!isAdminRoute && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     let refreshing = false;
     navigator.serviceWorker.addEventListener('controllerchange', () => {
@@ -22,4 +26,7 @@ if ('serviceWorker' in navigator) {
   });
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(
+  isAdminRoute ? <AdminDashboard /> : <App />
+);
+

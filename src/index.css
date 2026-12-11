@@ -27,3 +27,82 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.55);
 }
+
+/* Smooth lightweight animations for iconic user avatars */
+@keyframes avatar-float {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-2.2px); }
+}
+
+@keyframes avatar-tilt {
+  0%, 100% { transform: rotate(-4deg); }
+  50% { transform: rotate(4deg); }
+}
+
+@keyframes avatar-blink {
+  0%, 44%, 48%, 100% { transform: scaleY(1); }
+  46% { transform: scaleY(0.12); }
+}
+
+@keyframes avatar-steam {
+  0% { transform: translateY(2px); opacity: 0.2; }
+  50% { transform: translateY(-1.5px); opacity: 0.95; }
+  100% { transform: translateY(-4px); opacity: 0; }
+}
+
+@keyframes avatar-compass {
+  0%, 100% { transform: rotate(-18deg); }
+  50% { transform: rotate(22deg); }
+}
+
+@keyframes avatar-twinkle {
+  0%, 100% { opacity: 0.35; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+
+.avatar-anim-float {
+  animation: avatar-float 2.8s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.avatar-anim-tilt {
+  animation: avatar-tilt 3.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.avatar-anim-blink {
+  animation: avatar-blink 4s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.avatar-anim-steam {
+  animation: avatar-steam 2.2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.avatar-anim-compass {
+  animation: avatar-compass 3.4s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.avatar-anim-twinkle {
+  animation: avatar-twinkle 2s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .avatar-anim-float,
+  .avatar-anim-tilt,
+  .avatar-anim-blink,
+  .avatar-anim-steam,
+  .avatar-anim-compass,
+  .avatar-anim-twinkle {
+    animation: none;
+  }
+}

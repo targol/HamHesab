@@ -63,7 +63,9 @@ import { MembersAndSettingsView } from './components/MembersAndSettingsView';
 import { ProfileAndOnboardingModal } from './components/ProfileAndOnboardingModal';
 import { JoinGroupByInviteModal } from './components/JoinGroupByInviteModal';
 import { NotificationCenterPopover } from './components/NotificationCenterPopover';
+import { UserAvatar } from './components/UserAvatar';
 import { usePWAInstall } from './hooks/usePWAInstall';
+import { pingActiveDeviceOnce } from './utils/analyticsPing';
 
 type ActiveTab = 'transactions' | 'balances' | 'analytics' | 'settings';
 
@@ -97,6 +99,10 @@ const GROUP_BOTTOM_TABS: {
 export default function App() {
   // Initialize global beforeinstallprompt capture at root mount
   usePWAInstall();
+
+  useEffect(() => {
+    pingActiveDeviceOnce();
+  }, []);
 
   const [db, setDb] = useState<AppDatabase | null>(null);
   const [activeTab, setActiveTab] = useState<ActiveTab>('transactions');
@@ -1353,14 +1359,15 @@ export default function App() {
           <button
             type="button"
             onClick={() => setIsProfileModalOpen(true)}
-            className="w-9 h-9 rounded-full flex items-center justify-center text-white font-extrabold text-sm shadow-xs transition-transform active:scale-95"
-            style={{
-              backgroundColor: currentUser?.avatarColor || '#0d9488',
-            }}
+            className="w-9 h-9 rounded-full flex items-center justify-center shadow-xs transition-transform active:scale-95 cursor-pointer"
             title="پروفایل و تنظیمات برنامه"
             aria-label="پروفایل و تنظیمات برنامه"
           >
-            {(currentUser?.displayName?.trim() || 'ک')[0]}
+            <UserAvatar
+              name={currentUser?.displayName}
+              avatarValue={currentUser?.avatarColor}
+              size="md"
+            />
           </button>
         </div>
 

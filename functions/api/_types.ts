@@ -12,6 +12,7 @@ export interface D1Database {
 
 export interface Env {
   DB?: D1Database;
+  ADMIN_PASSWORD?: string;
 }
 
 export interface PagesContext<Params extends Record<string, string> = Record<string, string>> {
@@ -34,7 +35,72 @@ export function jsonResponse(data: unknown, status = 200): Response {
   });
 }
 
+function constantTimeEqual(a: string, b: string): boolean {
+  const encoder = new TextEncoder();
+  const aBytes = encoder.encode(a);
+  const bBytes = encoder.encode(b);
+  const maxLen = Math.max(aBytes.length, bBytes.length);
+  let diff = aBytes.length ^ bBytes.length;
+  for (let i = 0; i < maxLen; i++) {
+    const aByte = i < aBytes.length ? aBytes[i] : 0;
+    const bByte = i < bBytes.length ? bBytes[i] : 0;
+    diff |= aByte ^ bByte;
+  }
+  return diff === 0;
+}
+
+/**
+ * Validates the X-Admin-Password header against env.ADMIN_PASSWORD using constant-time comparison.
+ * Returns a 401 Response if unauthorized or if ADMIN_PASSWORD is not configured, otherwise null.
+ */
+export function verifyAdminRequest(request: Request, env: Env): Response | null {
+  const expected = typeof env.ADMIN_PASSWORD === 'string' ? env.ADMIN_PASSWORD : '';
+  if (!expected || expected.trim().length === 0) {
+    return jsonResponse(
+      { error: 'دسترسی غیرمجاز: متغیر محیطی ADMIN_PASSWORD روی سرور تنظیم نشده است.' },
+      401
+    );
+  }
+
+  const provided = request.headers.get('X-Admin-Password') ?? '';
+  if (!provided || !constantTimeEqual(provided, expected)) {
+    return jsonResponse({ error: 'رمز عبور نامعتبر است.' }, 401);
+  }
+
+  return null;
+}
+
 let schemaInitialized = false;
+let analyticsSchemaInitialized = false;
+
+export async function ensureAnalyticsSchema(db: D1Database): Promise<void> {
+  if (analyticsSchemaInitialized) return;
+  await db.batch([
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS analytics_devices (
+        device_id TEXT PRIMARY KEY,
+        platform TEXT NOT NULL CHECK (platform IN ('twa_apk', 'pwa', 'web')),
+        first_seen_at TEXT NOT NULL,
+        last_seen_at TEXT NOT NULL,
+        visits INTEGER NOT NULL DEFAULT 1
+      )
+    `),
+    db.prepare(`
+      CREATE INDEX IF NOT EXISTS idx_analytics_devices_last_seen ON analytics_devices(last_seen_at)
+    `),
+    db.prepare(`
+      CREATE INDEX IF NOT EXISTS idx_analytics_devices_platform ON analytics_devices(platform)
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS analytics_counters (
+        key TEXT PRIMARY KEY,
+        value INTEGER NOT NULL DEFAULT 0,
+        updated_at TEXT NOT NULL
+      )
+    `),
+  ]);
+  analyticsSchemaInitialized = true;
+}
 
 /**
  * Strictly additive Cloudflare D1 schema initialization and migration:
@@ -192,6 +258,8 @@ export async function ensureD1Schema(db: D1Database): Promise<void> {
   } catch {
     // Column already exists; safe to ignore
   }
+
+  await ensureAnalyticsSchema(db);
 
   schemaInitialized = true;
 }
