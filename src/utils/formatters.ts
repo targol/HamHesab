@@ -328,6 +328,7 @@ export const AVATAR_COLORS: { id: string; hex: string; label: string }[] = [
   { id: 'teal', hex: '#0d9488', label: 'فیروزه‌ای' },
   { id: 'blue', hex: '#2563eb', label: 'آبی' },
   { id: 'amber', hex: '#d97706', label: 'کهربایی' },
+  { id: 'yellow', hex: '#eab308', label: 'زرد' },
   { id: 'purple', hex: '#7c3aed', label: 'بنفش' },
   { id: 'rose', hex: '#e11d48', label: 'سرخابی' },
   { id: 'emerald', hex: '#059669', label: 'زمردی' },

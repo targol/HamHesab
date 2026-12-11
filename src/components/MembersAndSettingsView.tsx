@@ -137,6 +137,11 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
   const [showRegenerateCodeConfirm, setShowRegenerateCodeConfirm] =
     useState(false);
 
+  // Settings section tabs for clean, non-overlapping mobile UX
+  const [activeSettingsSection, setActiveSettingsSection] = useState<
+    'members' | 'categories' | 'backup' | 'group'
+  >('members');
+
   // Activity Log & Trash sub-tab
   const [historySubTab, setHistorySubTab] = useState<'history' | 'trash'>(
     'history'
@@ -584,8 +589,19 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
 
   const isGroupMuted = currentUser.mutedGroupIds?.includes(group.id);
 
+  const settingsSections: {
+    id: 'members' | 'categories' | 'backup' | 'group';
+    label: string;
+    icon: React.FC<{ className?: string }>;
+  }[] = [
+    { id: 'members', label: 'اعضا و دعوت', icon: Users },
+    { id: 'categories', label: 'دسته‌بندی‌ها', icon: Tags },
+    { id: 'backup', label: 'پشتیبان و تاریخچه', icon: History },
+    { id: 'group', label: 'تنظیمات گروه', icon: ShieldCheck },
+  ];
+
   return (
-    <div className="space-y-6 w-full max-w-full overflow-x-hidden">
+    <div className="space-y-4 sm:space-y-5 w-full min-w-0">
       {statusMessage && (
         <div
           className={`p-3.5 rounded-xl text-xs font-semibold flex items-center justify-between border ${
@@ -594,843 +610,910 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
               : 'bg-rose-50 dark:bg-rose-950/40 text-rose-800 dark:text-rose-300 border-rose-200 dark:border-rose-800'
           }`}
         >
-          <span>{statusMessage.text}</span>
+          <span className="leading-relaxed">{statusMessage.text}</span>
         </div>
       )}
 
-      {/* 1. Always-Visible Invite Code & Link (کد و لینک دعوت گروه) */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-              <KeyRound className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
-              <span>کد و لینک دعوت گروه</span>
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              با ارسال این کد یا لینک دعوت، دوستانتان با پروفایل خودشان وارد گروه می‌شوند.
-            </p>
-          </div>
-
-          <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1 bg-stone-50 dark:bg-slate-800 px-3 py-1.5 rounded-xl shrink-0">
-            <Calendar className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-            <span>ایجاد: {formatPersianDate(group.createdAt)}</span>
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700 items-center">
-          {/* Readable Invite Code + Icon-Only Copy Button */}
-          <div className="md:col-span-4 flex items-center justify-between gap-2 p-3 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 min-w-0">
-            <div className="min-w-0">
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                کد دعوت:
-              </div>
-              <div
-                className="text-base sm:text-lg font-mono font-extrabold text-teal-700 dark:text-teal-400 tracking-wider mt-0.5 truncate"
-                dir="ltr"
-              >
-                {group.inviteCode}
-              </div>
-            </div>
+      {/* Clean Mobile-First Settings Section Switcher (2x2 on phones, 4-col on sm+) */}
+      <div
+        role="tablist"
+        aria-label="بخش‌های تنظیمات گروه"
+        className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 bg-stone-200/70 dark:bg-slate-800/80 rounded-2xl w-full min-w-0"
+      >
+        {settingsSections.map((sec) => {
+          const Icon = sec.icon;
+          const isActive = activeSettingsSection === sec.id;
+          return (
             <button
+              key={sec.id}
               type="button"
-              onClick={handleCopyCodeOnly}
-              className="w-9 h-9 rounded-xl bg-teal-50 dark:bg-teal-950/50 hover:bg-teal-100 dark:hover:bg-teal-900/60 text-teal-700 dark:text-teal-300 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
-              aria-label="کپی کد دعوت"
-              title="کپی کد دعوت"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setActiveSettingsSection(sec.id)}
+              className={`min-h-[42px] px-2.5 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap min-w-0 cursor-pointer ${
+                isActive
+                  ? 'bg-white dark:bg-slate-900 text-teal-700 dark:text-teal-400 shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
             >
-              {copiedCodeOnly ? (
-                <Check className="w-4 h-4" />
-              ) : (
-                <Copy className="w-4 h-4" />
-              )}
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="truncate">{sec.label}</span>
             </button>
-          </div>
-
-          {/* Full Shareable Invite URL + Icon-Only Copy Link & Share Buttons */}
-          <div className="md:col-span-8 flex items-center justify-between gap-2 p-3 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 min-w-0">
-            <div className="min-w-0 flex-1">
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                لینک مستقیم دعوت:
-              </div>
-              <div
-                className="text-xs font-mono text-slate-700 dark:text-slate-300 truncate mt-0.5"
-                dir="ltr"
-              >
-                {fullInviteUrl}
-              </div>
-            </div>
-
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={handleCopyInviteLink}
-                className="w-9 h-9 rounded-xl bg-teal-600 hover:bg-teal-700 text-white flex items-center justify-center transition-colors cursor-pointer"
-                aria-label="کپی لینک دعوت"
-                title="کپی لینک دعوت"
-              >
-                {copiedInviteUrl ? (
-                  <Check className="w-4 h-4" />
-                ) : (
-                  <Copy className="w-4 h-4" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={handleNativeShareInvite}
-                className="w-9 h-9 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-teal-700 dark:text-teal-400 flex items-center justify-center transition-colors cursor-pointer"
-                aria-label="اشتراک‌گذاری لینک دعوت"
-                title="اشتراک‌گذاری لینک دعوت"
-              >
-                <Share2 className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Regenerate Invite Code with Confirmation */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <span className="text-[11px] text-slate-500 dark:text-slate-400">
-            در صورت نیاز می‌توانید کد دعوت قبلی را باطل کرده و کد جدید بسازید.
-          </span>
-
-          {!showRegenerateCodeConfirm ? (
-            <button
-              type="button"
-              disabled={Boolean(group.isArchived)}
-              onClick={() => setShowRegenerateCodeConfirm(true)}
-              className="min-h-[34px] px-3 py-1 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-rose-600 disabled:opacity-40 flex items-center gap-1.5 transition-colors whitespace-nowrap"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>ساخت کد جدید</span>
-            </button>
-          ) : (
-            <div className="flex items-center gap-2 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 px-3 py-1.5 rounded-xl">
-              <span className="text-xs font-semibold text-rose-800 dark:text-rose-300">
-                کد قبلی باطل شود؟
-              </span>
-              <button
-                type="button"
-                onClick={handleConfirmRegenerateInviteCode}
-                className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
-              >
-                بله
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowRegenerateCodeConfirm(false)}
-                className="px-2 py-1 text-xs text-slate-600 dark:text-slate-300"
-              >
-                انصراف
-              </button>
-            </div>
-          )}
-        </div>
+          );
+        })}
       </div>
 
-      {/* 2. Members List & Default Member Share (اعضای گروه و سهم پیش‌فرض) */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 dark:border-slate-800 pb-3">
-          <div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-              <Users className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
-              <span>اعضای گروه و سهم پیش‌فرض ({group.members.length} نفر)</span>
-            </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              سهم پیش‌فرض هر عضو (مثلاً ۱، ۱.۵ یا ۲) هنگام ثبت تراکنش جدید به صورت خودکار اعمال می‌شود.
-            </p>
-          </div>
-
-          {!group.isArchived && (
-            <button
-              type="button"
-              onClick={() => setShowManualMemberForm((prev) => !prev)}
-              className="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-teal-700 dark:hover:text-teal-400 flex items-center gap-1 transition-colors"
-            >
-              <UserPlus className="w-3.5 h-3.5" />
-              <span>افزودن عضو دستی</span>
-              {showManualMemberForm ? (
-                <ChevronUp className="w-3.5 h-3.5" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5" />
-              )}
-            </button>
-          )}
-        </div>
-
-        {/* Optional subtle secondary form for offline members who don't use the app */}
-        {showManualMemberForm && !group.isArchived && (
-          <form
-            onSubmit={handleAddManualMember}
-            className="p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700 space-y-2.5"
-          >
-            <div className="text-[11px] text-slate-500 dark:text-slate-400">
-              برای افرادی که خودشان با لینک دعوت وارد اپلیکیشن نمی‌شوند، نام و سهم پیش‌فرض آن‌ها را وارد کنید:
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="text"
-                value={newMemberName}
-                onChange={(e) => setNewMemberName(e.target.value)}
-                placeholder="نام عضو دستی..."
-                className="flex-1 min-w-[150px] min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs"
-              />
-              <div className="flex items-center gap-1 bg-white dark:bg-slate-900 px-2.5 py-1 rounded-xl border border-stone-200 dark:border-slate-700 min-h-[38px]">
-                <span className="text-[11px] text-slate-500">سهم پیش‌فرض:</span>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  dir="ltr"
-                  value={newMemberShares}
-                  onChange={(e) =>
-                    setNewMemberShares(normalizeNumericInput(e.target.value))
-                  }
-                  className="w-12 text-xs font-bold tabular-nums text-center bg-transparent focus:outline-none"
-                />
+      {/* ==================================================================
+          TAB 1: MEMBERS & INVITE (اعضا و دعوت)
+         ================================================================== */}
+      {activeSettingsSection === 'members' && (
+        <div className="space-y-4 sm:space-y-5 min-w-0">
+          {/* 1. Invite Code & Link (کد و لینک دعوت گروه) */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 min-w-0 overflow-hidden">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <KeyRound className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
+                  <span>کد و لینک دعوت گروه</span>
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                  با ارسال این کد یا لینک دعوت، دوستانتان با پروفایل خودشان وارد گروه می‌شوند.
+                </p>
               </div>
-              <button
-                type="submit"
-                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-1"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>افزودن</span>
-              </button>
+
+              <div className="text-xs text-slate-500 dark:text-slate-400 flex items-center gap-1.5 shrink-0 self-start sm:self-center">
+                <Calendar className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400 shrink-0" />
+                <span>ایجاد: {formatPersianDate(group.createdAt)}</span>
+              </div>
             </div>
-          </form>
-        )}
 
-        <div className="divide-y divide-stone-100 dark:divide-slate-800">
-          {group.members.map((m) => {
-            const hasTx = doesMemberHaveTransactions(
-              m.id,
-              group.id,
-              transactions
-            );
-            const isMe =
-              m.linkedUserId === currentUser.userId ||
-              m.id === group.activeMemberId;
-            const isClaimed = Boolean(m.linkedUserId);
-            const displayLabel = formatMemberDisplayName(m, group.members);
-            const joinedDateLabel = formatPersianDate(
-              m.joinedAt || group.createdAt
-            );
-
-            return (
-              <div
-                key={m.id}
-                className={`py-3 flex flex-wrap items-center justify-between gap-2.5 ${
-                  m.isArchived ? 'opacity-60' : ''
-                }`}
-              >
-                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 p-3 sm:p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700 min-w-0">
+              {/* Readable Invite Code + Copy Button */}
+              <div className="md:col-span-4 flex items-center justify-between gap-2 p-3 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 min-w-0 overflow-hidden">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    کد دعوت:
+                  </div>
                   <div
-                    className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0"
-                    style={{
-                      backgroundColor: m.avatarColor || '#0d9488',
-                    }}
+                    className="text-base sm:text-lg font-mono font-extrabold text-teal-700 dark:text-teal-400 tracking-wider mt-0.5 truncate"
+                    dir="ltr"
                   >
-                    {(m.name || 'ک')[0]}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-bold text-sm text-slate-900 dark:text-slate-100 truncate">
-                        {displayLabel}
-                      </span>
-                      {isMe && (
-                        <span className="text-xs font-semibold text-teal-700 dark:text-teal-400">
-                          (شما)
-                        </span>
-                      )}
-                      {m.isAdmin && (
-                        <span className="text-[11px] text-amber-700 dark:text-amber-400">
-                          · مدیر
-                        </span>
-                      )}
-                      {!isClaimed && (
-                        <span className="text-[11px] text-slate-400">
-                          · دستی
-                        </span>
-                      )}
-                      {m.isArchived && (
-                        <span className="text-[11px] text-rose-600 dark:text-rose-400">
-                          · بایگانی
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-[11px] text-slate-400 dark:text-slate-500">
-                      عضویت: {joinedDateLabel}
-                    </div>
+                    {group.inviteCode}
                   </div>
                 </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                  {!m.isArchived && (
-                    <>
-                      <div
-                        className="flex items-center gap-1 bg-stone-50 dark:bg-slate-800 px-2.5 py-1 rounded-xl border border-stone-200 dark:border-slate-700 min-h-[34px]"
-                        title="سهم پیش‌فرض این عضو در تقسیم هزینه‌ها (مثلاً ۱، ۱.۵، ۲)"
-                      >
-                        <span className="text-[11px] text-slate-500">
-                          سهم:
-                        </span>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          dir="ltr"
-                          disabled={Boolean(group.isArchived)}
-                          value={
-                            shareDrafts[m.id] !== undefined
-                              ? shareDrafts[m.id]
-                              : String(m.defaultShares ?? 1)
-                          }
-                          onChange={(e) =>
-                            handleUpdateMemberDefaultShares(
-                              m.id,
-                              e.target.value
-                            )
-                          }
-                          onBlur={() =>
-                            setShareDrafts((prev) => {
-                              const copy = { ...prev };
-                              delete copy[m.id];
-                              return copy;
-                            })
-                          }
-                          aria-label={`سهم پیش‌فرض ${displayLabel}`}
-                          className="w-11 text-xs font-bold tabular-nums text-center bg-transparent focus:outline-none text-teal-700 dark:text-teal-400"
-                        />
-                      </div>
-
-                      <div
-                        className="flex items-center gap-1 bg-stone-50 dark:bg-slate-800 px-2.5 py-1 rounded-xl border border-stone-200 dark:border-slate-700 min-h-[34px]"
-                        title="درصد پیش‌فرض این عضو در تقسیم درصدی (۰ تا ۱۰۰٪)"
-                      >
-                        <span className="text-[11px] text-slate-500">
-                          درصد:
-                        </span>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          dir="ltr"
-                          disabled={Boolean(group.isArchived)}
-                          value={
-                            percentageDrafts[m.id] !== undefined
-                              ? percentageDrafts[m.id]
-                              : String(
-                                  m.defaultPercentage !== undefined &&
-                                    m.defaultPercentage > 0
-                                    ? m.defaultPercentage
-                                    : Number(
-                                        (
-                                          100 /
-                                          Math.max(1, activeGroupMembers.length)
-                                        ).toFixed(2)
-                                      )
-                                )
-                          }
-                          onChange={(e) =>
-                            handleUpdateMemberDefaultPercentage(
-                              m.id,
-                              e.target.value
-                            )
-                          }
-                          onBlur={() =>
-                            setPercentageDrafts((prev) => {
-                              const copy = { ...prev };
-                              delete copy[m.id];
-                              return copy;
-                            })
-                          }
-                          aria-label={`درصد پیش‌فرض ${displayLabel}`}
-                          className="w-12 text-xs font-bold tabular-nums text-center bg-transparent focus:outline-none text-teal-700 dark:text-teal-400"
-                        />
-                        <span className="text-[11px] text-slate-400">٪</span>
-                      </div>
-                    </>
-                  )}
-
-                  <button
-                    type="button"
-                    disabled={Boolean(group.isArchived)}
-                    onClick={() => handleToggleAdmin(m.id)}
-                    className="min-h-[34px] px-2.5 py-1 rounded-xl bg-stone-100 dark:bg-slate-800 text-xs text-slate-600 dark:text-slate-300 hover:bg-stone-200 disabled:opacity-40"
-                  >
-                    {m.isAdmin ? 'لغو مدیر' : 'مدیر'}
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={Boolean(group.isArchived)}
-                    onClick={() => handleRemoveOrArchiveMember(m)}
-                    className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors disabled:opacity-40 cursor-pointer ${
-                      m.isArchived
-                        ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
-                        : hasTx
-                        ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
-                        : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300'
-                    }`}
-                    aria-label={
-                      m.isArchived
-                        ? 'بازگردانی از بایگانی'
-                        : hasTx
-                        ? 'بایگانی عضو'
-                        : 'حذف عضو'
-                    }
-                    title={
-                      m.isArchived
-                        ? 'بازگردانی از بایگانی'
-                        : hasTx
-                        ? 'بایگانی عضو (دارای سابقه تراکنش)'
-                        : 'حذف عضو'
-                    }
-                  >
-                    {m.isArchived ? (
-                      <ArchiveRestore className="w-4 h-4" />
-                    ) : hasTx ? (
-                      <Archive className="w-4 h-4" />
-                    ) : (
-                      <Trash2 className="w-4 h-4" />
-                    )}
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 3. Category Manager (مدیریت دسته‌بندی‌ها) */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 overflow-hidden">
-        <div className="border-b border-stone-100 dark:border-slate-800 pb-3">
-          <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-            <Tags className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
-            <span>مدیریت دسته‌بندی‌ها</span>
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            ویرایش دسته‌بندی‌ها در تمام تراکنش‌ها و گزارش‌ها اعمال می‌شود. دسته‌بندی‌های دارای تراکنش قابل حذف نیستند.
-          </p>
-        </div>
-
-        {categoryError && (
-          <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0" />
-            <span>{categoryError}</span>
-          </div>
-        )}
-
-        {!group.isArchived && (
-          <form
-            onSubmit={handleSubmitCategoryForm}
-            className="p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700 space-y-3"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                {editingCategoryId
-                  ? 'ویرایش دسته‌بندی انتخاب‌شده'
-                  : 'افزودن دسته‌بندی جدید'}
-              </span>
-              {editingCategoryId && (
                 <button
                   type="button"
-                  onClick={handleCancelEditCategory}
-                  className="text-xs text-slate-500 hover:text-slate-800"
+                  onClick={handleCopyCodeOnly}
+                  className="w-10 h-10 rounded-xl bg-teal-50 dark:bg-teal-950/50 hover:bg-teal-100 dark:hover:bg-teal-900/60 text-teal-700 dark:text-teal-300 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                  aria-label="کپی کد دعوت"
+                  title="کپی کد دعوت"
                 >
-                  انصراف
+                  {copiedCodeOnly ? (
+                    <Check className="w-4 h-4" />
+                  ) : (
+                    <Copy className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+
+              {/* Full Shareable Invite URL + Copy & Share Buttons */}
+              <div className="md:col-span-8 flex items-center justify-between gap-2 p-3 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 min-w-0 overflow-hidden">
+                <div className="min-w-0 flex-1 overflow-hidden">
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    لینک مستقیم دعوت:
+                  </div>
+                  <div
+                    className="text-xs font-mono text-slate-700 dark:text-slate-300 truncate block w-full mt-0.5"
+                    dir="ltr"
+                  >
+                    {fullInviteUrl}
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleCopyInviteLink}
+                    className="w-10 h-10 rounded-xl bg-teal-600 hover:bg-teal-700 text-white flex items-center justify-center transition-colors cursor-pointer"
+                    aria-label="کپی لینک دعوت"
+                    title="کپی لینک دعوت"
+                  >
+                    {copiedInviteUrl ? (
+                      <Check className="w-4 h-4" />
+                    ) : (
+                      <Copy className="w-4 h-4" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleNativeShareInvite}
+                    className="w-10 h-10 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-teal-700 dark:text-teal-400 flex items-center justify-center transition-colors cursor-pointer"
+                    aria-label="اشتراک‌گذاری لینک دعوت"
+                    title="اشتراک‌گذاری لینک دعوت"
+                  >
+                    <Share2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Regenerate Invite Code with Confirmation */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1 min-w-0">
+              <span className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                در صورت نیاز می‌توانید کد دعوت قبلی را باطل کرده و کد جدید بسازید.
+              </span>
+
+              {!showRegenerateCodeConfirm ? (
+                <button
+                  type="button"
+                  disabled={Boolean(group.isArchived)}
+                  onClick={() => setShowRegenerateCodeConfirm(true)}
+                  className="self-start sm:self-auto min-h-[38px] px-3.5 py-1.5 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-rose-600 disabled:opacity-40 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <RefreshCw className="w-3.5 h-3.5 shrink-0" />
+                  <span>ساخت کد جدید</span>
+                </button>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 px-3 py-2 rounded-xl">
+                  <span className="text-xs font-semibold text-rose-800 dark:text-rose-300">
+                    کد قبلی باطل شود؟
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleConfirmRegenerateInviteCode}
+                      className="min-h-[32px] px-3 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold"
+                    >
+                      بله
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowRegenerateCodeConfirm(false)}
+                      className="min-h-[32px] px-2.5 py-1 text-xs text-slate-600 dark:text-slate-300"
+                    >
+                      انصراف
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* 2. Members List & Default Member Share (اعضای گروه و سهم پیش‌فرض) */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 min-w-0 overflow-hidden">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 border-b border-stone-100 dark:border-slate-800 pb-3.5 min-w-0">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <Users className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
+                  <span>اعضای گروه و سهم پیش‌فرض ({group.members.length} نفر)</span>
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                  سهم و درصد پیش‌فرض هر عضو هنگام ثبت تراکنش جدید به صورت خودکار اعمال می‌شود.
+                </p>
+              </div>
+
+              {!group.isArchived && (
+                <button
+                  type="button"
+                  onClick={() => setShowManualMemberForm((prev) => !prev)}
+                  className="self-start sm:self-auto min-h-[38px] px-3 py-1.5 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-teal-50 dark:hover:bg-teal-950/40 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-teal-700 dark:hover:text-teal-400 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                  <span>افزودن عضو دستی</span>
+                  {showManualMemberForm ? (
+                    <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                  )}
                 </button>
               )}
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
-              <div className="sm:col-span-5">
-                <input
-                  type="text"
-                  value={catNameFa}
-                  onChange={(e) => setCatNameFa(e.target.value)}
-                  placeholder="نام دسته‌بندی (مثلاً: کافه، دارو...)"
-                  className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs"
-                />
-              </div>
-
-              <div className="sm:col-span-3">
-                <select
-                  value={catIconName}
-                  onChange={(e) => setCatIconName(e.target.value)}
-                  aria-label="نماد دسته‌بندی"
-                  className="w-full min-h-[38px] px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs"
-                >
-                  {CATEGORY_ICON_OPTIONS.map((item) => (
-                    <option key={item.icon} value={item.icon}>
-                      {item.icon} {item.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="sm:col-span-2">
-                <select
-                  value={catColorHex}
-                  onChange={(e) => setCatColorHex(e.target.value)}
-                  aria-label="رنگ دسته‌بندی"
-                  className="w-full min-h-[38px] px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs font-semibold"
-                >
-                  {CATEGORY_COLOR_OPTIONS.map((c) => (
-                    <option key={c.hex} value={c.hex}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="sm:col-span-2">
-                <button
-                  type="submit"
-                  className="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center justify-center gap-1"
-                >
-                  <span>{editingCategoryId ? 'ذخیره' : 'ثبت'}</span>
-                </button>
-              </div>
-            </div>
-          </form>
-        )}
-
-        <div className="divide-y divide-stone-100 dark:divide-slate-800">
-          {groupCategories.map((cat) => {
-            const usage = isCategoryUsedInGroup(
-              cat.id,
-              group,
-              transactions,
-              recurringTemplates
-            );
-
-            return (
-              <div
-                key={cat.id}
-                className="py-2.5 flex items-center justify-between gap-2"
+            {/* Optional secondary form for offline members who don't use the app */}
+            {showManualMemberForm && !group.isArchived && (
+              <form
+                onSubmit={handleAddManualMember}
+                className="p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700 space-y-3 min-w-0"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span
-                    className="w-3 h-3 rounded-xs shrink-0"
-                    style={{ backgroundColor: cat.colorHex }}
-                  />
-                  <span className="text-base shrink-0">{cat.iconName}</span>
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                      {cat.nameFa}
-                    </div>
-                    <div className="text-[11px] text-slate-400">
-                      {usage.isUsed ? `${usage.count} تراکنش` : 'بدون تراکنش'}
-                    </div>
-                  </div>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                  برای افرادی که خودشان با لینک دعوت وارد اپلیکیشن نمی‌شوند، نام و سهم پیش‌فرض آن‌ها را وارد کنید:
                 </div>
-
-                {!group.isArchived && (
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleStartEditCategory(cat)}
-                      className="w-8 h-8 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
-                      aria-label={`ویرایش ${cat.nameFa}`}
-                      title="ویرایش"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteCategoryClick(cat)}
-                      className={`w-8 h-8 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
-                        usage.isUsed
-                          ? 'bg-stone-100 dark:bg-slate-800/60 text-slate-400 hover:text-rose-600'
-                          : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100'
-                      }`}
-                      aria-label={`حذف ${cat.nameFa}`}
-                      title={
-                        usage.isUsed
-                          ? 'دارای تراکنش (غیرقابل حذف)'
-                          : 'حذف دسته‌بندی'
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                  <div className="sm:col-span-6 min-w-0">
+                    <input
+                      type="text"
+                      value={newMemberName}
+                      onChange={(e) => setNewMemberName(e.target.value)}
+                      placeholder="نام عضو دستی..."
+                      className="w-full min-w-0 min-h-[42px] px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs sm:text-sm"
+                    />
+                  </div>
+                  <div className="sm:col-span-3 flex items-center justify-between gap-2 bg-white dark:bg-slate-900 px-3 py-1.5 rounded-xl border border-stone-200 dark:border-slate-700 min-h-[42px] min-w-0">
+                    <span className="text-xs text-slate-500 whitespace-nowrap shrink-0">
+                      سهم پیش‌فرض:
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      dir="ltr"
+                      value={newMemberShares}
+                      onChange={(e) =>
+                        setNewMemberShares(normalizeNumericInput(e.target.value))
                       }
+                      className="w-12 text-xs sm:text-sm font-bold tabular-nums text-center bg-transparent focus:outline-none"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <button
+                      type="submit"
+                      className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      <Plus className="w-4 h-4 shrink-0" />
+                      <span>افزودن</span>
                     </button>
                   </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* 4. Activity Log & Trash (تاریخچه تغییرات و سطل زباله) */}
-      <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 dark:border-slate-800 pb-3">
-          <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-            <History className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
-            <span>تاریخچه تغییرات و سطل زباله</span>
-          </h2>
-
-          <div className="flex items-center gap-1 p-1 bg-stone-100 dark:bg-slate-800 rounded-xl">
-            <button
-              type="button"
-              onClick={() => setHistorySubTab('history')}
-              className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors ${
-                historySubTab === 'history'
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              <History className="w-3.5 h-3.5" />
-              <span>تاریخچه ({activityLogs.length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setHistorySubTab('trash')}
-              className={`min-h-[34px] px-3 py-1 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors ${
-                historySubTab === 'trash'
-                  ? 'bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 shadow-xs'
-                  : 'text-slate-600 dark:text-slate-400'
-              }`}
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>زباله ({deletedTransactions.length})</span>
-            </button>
-          </div>
-        </div>
-
-        {historySubTab === 'history' ? (
-          <div className="divide-y divide-stone-100 dark:divide-slate-800 max-h-72 overflow-y-auto">
-            {activityLogs.length === 0 ? (
-              <div className="py-8 text-center text-xs text-slate-500">
-                هنوز هیچ تغییری در تاریخچه این گروه ثبت نشده است.
-              </div>
-            ) : (
-              activityLogs.map((log) => (
-                <div
-                  key={log.id}
-                  className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5"
-                >
-                  <div className="space-y-0.5 text-xs min-w-0">
-                    <div className="text-slate-900 dark:text-slate-100">
-                      <span className="font-bold text-teal-700 dark:text-teal-400">
-                        {formatActorNameInGroup(
-                          log.actorName,
-                          log.actorTag,
-                          group.members
-                        )}
-                      </span>{' '}
-                      —{' '}
-                      <span className="font-semibold">
-                        «{stripDiscriminatorTag(log.targetTitle)}»
-                      </span>
-                      :{' '}
-                      <span className="text-slate-600 dark:text-slate-300">
-                        {stripDiscriminatorTag(log.description)}
-                      </span>
-                    </div>
-
-                    {log.oldAmountBase !== undefined &&
-                      log.newAmountBase !== undefined &&
-                      log.oldAmountBase !== log.newAmountBase && (
-                        <div className="flex items-center gap-1.5 text-[11px] tabular-nums">
-                          <span className="line-through text-rose-500">
-                            {formatCurrency(
-                              log.oldAmountBase,
-                              group.baseCurrency
-                            )}
-                          </span>
-                          <ArrowLeft className="w-3 h-3 text-slate-400" />
-                          <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                            {formatCurrency(
-                              log.newAmountBase,
-                              group.baseCurrency
-                            )}
-                          </span>
-                        </div>
-                      )}
-                  </div>
-
-                  <div className="text-[11px] text-slate-400 tabular-nums shrink-0">
-                    {formatPersianDateTime(log.timestamp)}
-                  </div>
                 </div>
-              ))
+              </form>
             )}
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {deletedTransactions.length === 0 ? (
-              <div className="py-8 text-center text-xs text-slate-500">
-                سطل زباله خالی است.
-              </div>
-            ) : (
-              deletedTransactions.map((tx) => {
-                const canModify = canMemberModifyTransaction(group, tx);
+
+            <div className="divide-y divide-stone-100 dark:divide-slate-800">
+              {group.members.map((m) => {
+                const hasTx = doesMemberHaveTransactions(
+                  m.id,
+                  group.id,
+                  transactions
+                );
+                const isMe =
+                  m.linkedUserId === currentUser.userId ||
+                  m.id === group.activeMemberId;
+                const isClaimed = Boolean(m.linkedUserId);
+                const displayLabel = formatMemberDisplayName(m, group.members);
+                const joinedDateLabel = formatPersianDate(
+                  m.joinedAt || group.createdAt
+                );
+
                 return (
                   <div
-                    key={tx.id}
-                    className="p-3 rounded-xl bg-stone-50 dark:bg-slate-800/50 border border-stone-200 dark:border-slate-800 flex items-center justify-between gap-2"
+                    key={m.id}
+                    className={`py-3.5 space-y-3 min-w-0 ${
+                      m.isArchived ? 'opacity-60' : ''
+                    }`}
                   >
-                    <div className="min-w-0 flex-1">
-                      <div className="font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100 truncate">
-                        {tx.title}
+                    {/* Row 1: Avatar + Identity (right) & Admin/Archive Actions (left) */}
+                    <div className="flex items-start justify-between gap-2.5 min-w-0">
+                      <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                        <div
+                          className="w-9 h-9 rounded-full flex items-center justify-center text-white text-xs font-extrabold shrink-0"
+                          style={{
+                            backgroundColor: m.avatarColor || '#0d9488',
+                          }}
+                        >
+                          {(m.name || 'ک')[0]}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 min-w-0">
+                            <span className="font-bold text-sm text-slate-900 dark:text-slate-100 truncate max-w-full">
+                              {displayLabel}
+                            </span>
+                            {isMe && (
+                              <span className="text-xs font-semibold text-teal-700 dark:text-teal-400 shrink-0">
+                                (شما)
+                              </span>
+                            )}
+                            {m.isAdmin && (
+                              <span className="text-[11px] text-amber-700 dark:text-amber-400 shrink-0">
+                                · مدیر
+                              </span>
+                            )}
+                            {!isClaimed && (
+                              <span className="text-[11px] text-slate-400 shrink-0">
+                                · دستی
+                              </span>
+                            )}
+                            {m.isArchived && (
+                              <span className="text-[11px] text-rose-600 dark:text-rose-400 shrink-0">
+                                · بایگانی
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-slate-400 dark:text-slate-500 mt-0.5 truncate">
+                            عضویت: {joinedDateLabel}
+                          </div>
+                        </div>
                       </div>
-                      <div className="text-[11px] text-slate-500 tabular-nums mt-0.5 truncate">
-                        {formatCurrency(tx.amount, tx.currency)} ·{' '}
-                        {getCategoryMeta(tx.category, group).nameFa}
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          disabled={Boolean(group.isArchived)}
+                          onClick={() => handleToggleAdmin(m.id)}
+                          className="min-h-[36px] px-2.5 py-1 rounded-xl bg-stone-100 dark:bg-slate-800 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-stone-200 dark:hover:bg-slate-700 disabled:opacity-40 whitespace-nowrap cursor-pointer"
+                        >
+                          {m.isAdmin ? 'لغو مدیر' : 'مدیر'}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={Boolean(group.isArchived)}
+                          onClick={() => handleRemoveOrArchiveMember(m)}
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors disabled:opacity-40 shrink-0 cursor-pointer ${
+                            m.isArchived
+                              ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                              : hasTx
+                              ? 'bg-amber-50 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                              : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300'
+                          }`}
+                          aria-label={
+                            m.isArchived
+                              ? 'بازگردانی از بایگانی'
+                              : hasTx
+                              ? 'بایگانی عضو'
+                              : 'حذف عضو'
+                          }
+                          title={
+                            m.isArchived
+                              ? 'بازگردانی از بایگانی'
+                              : hasTx
+                              ? 'بایگانی عضو (دارای سابقه تراکنش)'
+                              : 'حذف عضو'
+                          }
+                        >
+                          {m.isArchived ? (
+                            <ArchiveRestore className="w-4 h-4" />
+                          ) : hasTx ? (
+                            <Archive className="w-4 h-4" />
+                          ) : (
+                            <Trash2 className="w-4 h-4" />
+                          )}
+                        </button>
                       </div>
                     </div>
 
+                    {/* Row 2: Dedicated 2-Column Grid for Default Share & Default Percentage (Zero Overlap on Mobile) */}
+                    {!m.isArchived && (
+                      <div className="grid grid-cols-2 gap-2.5 sm:max-w-sm">
+                        <label
+                          className="flex items-center justify-between gap-2 bg-stone-50 dark:bg-slate-800/70 px-3 py-1.5 rounded-xl border border-stone-200 dark:border-slate-700 min-h-[42px] min-w-0"
+                          title="سهم پیش‌فرض این عضو در تقسیم هزینه‌ها (مثلاً ۱، ۱.۵، ۲)"
+                        >
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                            سهم:
+                          </span>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            dir="ltr"
+                            disabled={Boolean(group.isArchived)}
+                            value={
+                              shareDrafts[m.id] !== undefined
+                                ? shareDrafts[m.id]
+                                : String(m.defaultShares ?? 1)
+                            }
+                            onChange={(e) =>
+                              handleUpdateMemberDefaultShares(
+                                m.id,
+                                e.target.value
+                              )
+                            }
+                            onBlur={() =>
+                              setShareDrafts((prev) => {
+                                const copy = { ...prev };
+                                delete copy[m.id];
+                                return copy;
+                              })
+                            }
+                            aria-label={`سهم پیش‌فرض ${displayLabel}`}
+                            className="w-14 min-w-0 text-xs sm:text-sm font-bold tabular-nums text-center bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 rounded-lg py-1 text-teal-700 dark:text-teal-400 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                          />
+                        </label>
+
+                        <label
+                          className="flex items-center justify-between gap-2 bg-stone-50 dark:bg-slate-800/70 px-3 py-1.5 rounded-xl border border-stone-200 dark:border-slate-700 min-h-[42px] min-w-0"
+                          title="درصد پیش‌فرض این عضو در تقسیم درصدی (۰ تا ۱۰۰٪)"
+                        >
+                          <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 whitespace-nowrap shrink-0">
+                            درصد:
+                          </span>
+                          <div className="flex items-center gap-1 min-w-0">
+                            <input
+                              type="text"
+                              inputMode="decimal"
+                              dir="ltr"
+                              disabled={Boolean(group.isArchived)}
+                              value={
+                                percentageDrafts[m.id] !== undefined
+                                  ? percentageDrafts[m.id]
+                                  : String(
+                                      m.defaultPercentage !== undefined &&
+                                        m.defaultPercentage > 0
+                                        ? m.defaultPercentage
+                                        : Number(
+                                            (
+                                              100 /
+                                              Math.max(
+                                                1,
+                                                activeGroupMembers.length
+                                              )
+                                            ).toFixed(2)
+                                          )
+                                    )
+                              }
+                              onChange={(e) =>
+                                handleUpdateMemberDefaultPercentage(
+                                  m.id,
+                                  e.target.value
+                                )
+                              }
+                              onBlur={() =>
+                                setPercentageDrafts((prev) => {
+                                  const copy = { ...prev };
+                                  delete copy[m.id];
+                                  return copy;
+                                })
+                              }
+                              aria-label={`درصد پیش‌فرض ${displayLabel}`}
+                              className="w-14 min-w-0 text-xs sm:text-sm font-bold tabular-nums text-center bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 rounded-lg py-1 text-teal-700 dark:text-teal-400 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                            />
+                            <span className="text-[11px] text-slate-400 shrink-0">
+                              ٪
+                            </span>
+                          </div>
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================================================================
+          TAB 2: CATEGORIES (مدیریت دسته‌بندی‌ها)
+         ================================================================== */}
+      {activeSettingsSection === 'categories' && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 min-w-0 overflow-hidden">
+          <div className="border-b border-stone-100 dark:border-slate-800 pb-3.5">
+            <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <Tags className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
+              <span>مدیریت دسته‌بندی‌ها</span>
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+              ویرایش دسته‌بندی‌ها در تمام تراکنش‌ها و گزارش‌ها اعمال می‌شود. دسته‌بندی‌های دارای تراکنش قابل حذف نیستند.
+            </p>
+          </div>
+
+          {categoryError && (
+            <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs font-semibold text-rose-700 dark:text-rose-300 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span className="leading-relaxed">{categoryError}</span>
+            </div>
+          )}
+
+          {!group.isArchived && (
+            <form
+              onSubmit={handleSubmitCategoryForm}
+              className="p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800/60 border border-stone-200 dark:border-slate-700 space-y-3 min-w-0"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                  {editingCategoryId
+                    ? 'ویرایش دسته‌بندی انتخاب‌شده'
+                    : 'افزودن دسته‌بندی جدید'}
+                </span>
+                {editingCategoryId && (
+                  <button
+                    type="button"
+                    onClick={handleCancelEditCategory}
+                    className="text-xs text-slate-500 hover:text-slate-800 shrink-0"
+                  >
+                    انصراف
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-center min-w-0">
+                <div className="col-span-2 sm:col-span-5 min-w-0">
+                  <input
+                    type="text"
+                    value={catNameFa}
+                    onChange={(e) => setCatNameFa(e.target.value)}
+                    placeholder="نام دسته‌بندی (مثلاً: کافه، دارو...)"
+                    className="w-full min-w-0 min-h-[42px] px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs sm:text-sm"
+                  />
+                </div>
+
+                <div className="col-span-1 sm:col-span-3 min-w-0">
+                  <select
+                    value={catIconName}
+                    onChange={(e) => setCatIconName(e.target.value)}
+                    aria-label="نماد دسته‌بندی"
+                    className="w-full min-w-0 max-w-full min-h-[42px] px-2.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs"
+                  >
+                    {CATEGORY_ICON_OPTIONS.map((item) => (
+                      <option key={item.icon} value={item.icon}>
+                        {item.icon} {item.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="col-span-1 sm:col-span-2 min-w-0">
+                  <select
+                    value={catColorHex}
+                    onChange={(e) => setCatColorHex(e.target.value)}
+                    aria-label="رنگ دسته‌بندی"
+                    className="w-full min-w-0 max-w-full min-h-[42px] px-2.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs font-semibold"
+                  >
+                    {CATEGORY_COLOR_OPTIONS.map((c) => (
+                      <option key={c.hex} value={c.hex}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="col-span-2 sm:col-span-2">
+                  <button
+                    type="submit"
+                    className="w-full min-h-[42px] px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-semibold flex items-center justify-center gap-1 cursor-pointer"
+                  >
+                    <span>{editingCategoryId ? 'ذخیره' : 'ثبت'}</span>
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          <div className="divide-y divide-stone-100 dark:divide-slate-800">
+            {groupCategories.map((cat) => {
+              const usage = isCategoryUsedInGroup(
+                cat.id,
+                group,
+                transactions,
+                recurringTemplates
+              );
+
+              return (
+                <div
+                  key={cat.id}
+                  className="py-3 flex items-center justify-between gap-2.5 min-w-0"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                    <span
+                      className="w-3 h-3 rounded-xs shrink-0"
+                      style={{ backgroundColor: cat.colorHex }}
+                    />
+                    <span className="text-base shrink-0">{cat.iconName}</span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                        {cat.nameFa}
+                      </div>
+                      <div className="text-[11px] text-slate-400">
+                        {usage.isUsed ? `${usage.count} تراکنش` : 'بدون تراکنش'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {!group.isArchived && (
                     <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        disabled={!canModify}
-                        onClick={() => onRestoreTransaction(tx.id)}
-                        className="w-8 h-8 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white flex items-center justify-center transition-colors cursor-pointer"
-                        aria-label="بازیابی تراکنش"
-                        title="بازیابی تراکنش"
+                        onClick={() => handleStartEditCategory(cat)}
+                        className="w-9 h-9 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center transition-colors cursor-pointer"
+                        aria-label={`ویرایش ${cat.nameFa}`}
+                        title="ویرایش"
                       >
-                        <RotateCcw className="w-4 h-4" />
+                        <Edit3 className="w-4 h-4" />
                       </button>
 
                       <button
                         type="button"
-                        disabled={!canModify}
-                        onClick={() => onPermanentDeleteTransaction(tx.id)}
-                        className="w-8 h-8 rounded-xl bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-700 dark:text-rose-300 disabled:opacity-40 flex items-center justify-center transition-colors cursor-pointer"
-                        aria-label="حذف دائمی تراکنش"
-                        title="حذف دائمی"
+                        onClick={() => handleDeleteCategoryClick(cat)}
+                        className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+                          usage.isUsed
+                            ? 'bg-stone-100 dark:bg-slate-800/60 text-slate-400 hover:text-rose-600'
+                            : 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100'
+                        }`}
+                        aria-label={`حذف ${cat.nameFa}`}
+                        title={
+                          usage.isUsed
+                            ? 'دارای تراکنش (غیرقابل حذف)'
+                            : 'حذف دسته‌بندی'
+                        }
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* 5. Excel Export, Permissions & Lifecycle Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
-        {/* Excel Export & Backup Card */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 overflow-hidden">
-          <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
-            <FileSpreadsheet className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-            <span>خروجی اکسل (Excel) و پشتیبان‌گیری</span>
-          </h3>
-
-          <button
-            type="button"
-            onClick={onExportExcel}
-            className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-xs"
-          >
-            <FileSpreadsheet className="w-4 h-4 shrink-0" />
-            <span>خروجی اکسل (Excel)</span>
-          </button>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={async () => {
-                await onCopySettlementSummary();
-                setCopiedSummary(true);
-                setTimeout(() => setCopiedSummary(false), 2500);
-              }}
-              className="min-h-[40px] px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
-              title="کپی خلاصه تسویه"
-            >
-              {copiedSummary ? (
-                <Check className="w-4 h-4 shrink-0" />
-              ) : (
-                <Copy className="w-4 h-4 shrink-0" />
-              )}
-              <span className="truncate">خلاصه تسویه</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onExportCsv}
-              className="min-h-[40px] px-3 py-2 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors"
-            >
-              <Download className="w-4 h-4 shrink-0" />
-              <span>فایل CSV</span>
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              onClick={handleGenerateBackupAndLink}
-              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 text-xs font-semibold flex items-center justify-center gap-1.5"
-              title="کپی کد پشتیبان JSON"
-            >
-              {copiedShareCode ? (
-                <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-              ) : (
-                <Copy className="w-3.5 h-3.5 shrink-0" />
-              )}
-              <span className="truncate">کد JSON</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleDownloadJsonFile}
-              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 text-xs font-semibold flex items-center justify-center gap-1.5"
-            >
-              <Download className="w-3.5 h-3.5 shrink-0" />
-              <span className="truncate">فایل JSON</span>
-            </button>
-          </div>
-
-          {shareLinkOrJson && (
-            <textarea
-              readOnly
-              rows={2}
-              value={shareLinkOrJson}
-              className="w-full p-2.5 rounded-xl bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-[11px] font-mono text-left"
-              dir="ltr"
-            />
-          )}
-
-          <div className="pt-2 border-t border-stone-100 dark:border-slate-800 flex gap-2">
-            <input
-              type="text"
-              value={importText}
-              onChange={(e) => setImportText(e.target.value)}
-              placeholder="بازیابی گروه از کد JSON..."
-              className="flex-1 min-w-0 min-h-[38px] px-3 py-1.5 rounded-xl bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs"
-            />
-            <button
-              type="button"
-              onClick={handleRunImport}
-              className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold flex items-center gap-1 shrink-0"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>بازیابی</span>
-            </button>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
+      )}
 
-        {/* Group Permissions, Notifications & Archive/Delete Card */}
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 overflow-hidden">
-          <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+      {/* ==================================================================
+          TAB 3: BACKUP, EXPORT, ACTIVITY LOG & TRASH (پشتیبان و تاریخچه)
+         ================================================================== */}
+      {activeSettingsSection === 'backup' && (
+        <div className="space-y-4 sm:space-y-5 min-w-0">
+          {/* Excel Export & Backup Card */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 min-w-0 overflow-hidden">
+            <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+              <FileSpreadsheet className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>خروجی اکسل (Excel) و پشتیبان‌گیری</span>
+            </h3>
+
+            <button
+              type="button"
+              onClick={onExportExcel}
+              className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition-colors shadow-xs cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4 shrink-0" />
+              <span>خروجی اکسل (Excel)</span>
+            </button>
+
+            <div className="grid grid-cols-2 gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={async () => {
+                  await onCopySettlementSummary();
+                  setCopiedSummary(true);
+                  setTimeout(() => setCopiedSummary(false), 2500);
+                }}
+                className="min-h-[42px] min-w-0 px-3 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                title="کپی خلاصه تسویه"
+              >
+                {copiedSummary ? (
+                  <Check className="w-4 h-4 shrink-0" />
+                ) : (
+                  <Copy className="w-4 h-4 shrink-0" />
+                )}
+                <span className="truncate">خلاصه تسویه</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onExportCsv}
+                className="min-h-[42px] min-w-0 px-3 py-2 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                <span className="truncate">فایل CSV</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5 min-w-0">
+              <button
+                type="button"
+                onClick={handleGenerateBackupAndLink}
+                className="min-h-[42px] min-w-0 px-3 py-2 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+                title="کپی کد پشتیبان JSON"
+              >
+                {copiedShareCode ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span className="truncate">کد JSON</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadJsonFile}
+                className="min-h-[42px] min-w-0 px-3 py-2 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">فایل JSON</span>
+              </button>
+            </div>
+
+            {shareLinkOrJson && (
+              <textarea
+                readOnly
+                rows={2}
+                value={shareLinkOrJson}
+                className="w-full p-2.5 rounded-xl bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-[11px] font-mono text-left"
+                dir="ltr"
+              />
+            )}
+
+            <div className="pt-2 border-t border-stone-100 dark:border-slate-800 flex flex-col sm:flex-row gap-2 min-w-0">
+              <input
+                type="text"
+                value={importText}
+                onChange={(e) => setImportText(e.target.value)}
+                placeholder="بازیابی گروه از کد JSON..."
+                className="flex-1 min-w-0 min-h-[42px] px-3 py-2 rounded-xl bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs"
+              />
+              <button
+                type="button"
+                onClick={handleRunImport}
+                className="min-h-[42px] px-4 py-2 rounded-xl bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-xs font-semibold flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+              >
+                <Upload className="w-3.5 h-3.5 shrink-0" />
+                <span>بازیابی</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Activity Log & Trash (تاریخچه تغییرات و سطل زباله) */}
+          <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 min-w-0 overflow-hidden">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-100 dark:border-slate-800 pb-3.5 min-w-0">
+              <h2 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                <History className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
+                <span>تاریخچه تغییرات و سطل زباله</span>
+              </h2>
+
+              <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 p-1 bg-stone-100 dark:bg-slate-800 rounded-xl w-full sm:w-auto">
+                <button
+                  type="button"
+                  onClick={() => setHistorySubTab('history')}
+                  className={`min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                    historySubTab === 'history'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <History className="w-3.5 h-3.5 shrink-0" />
+                  <span>تاریخچه ({activityLogs.length})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setHistorySubTab('trash')}
+                  className={`min-h-[38px] px-3 py-1.5 text-xs font-semibold rounded-lg flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap cursor-pointer ${
+                    historySubTab === 'trash'
+                      ? 'bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                  <span>زباله ({deletedTransactions.length})</span>
+                </button>
+              </div>
+            </div>
+
+            {historySubTab === 'history' ? (
+              <div className="divide-y divide-stone-100 dark:divide-slate-800 max-h-96 overflow-y-auto">
+                {activityLogs.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-slate-500">
+                    هنوز هیچ تغییری در تاریخچه این گروه ثبت نشده است.
+                  </div>
+                ) : (
+                  activityLogs.map((log) => (
+                    <div
+                      key={log.id}
+                      className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 min-w-0"
+                    >
+                      <div className="space-y-1 text-xs min-w-0 break-words leading-relaxed">
+                        <div className="text-slate-900 dark:text-slate-100">
+                          <span className="font-bold text-teal-700 dark:text-teal-400">
+                            {formatActorNameInGroup(
+                              log.actorName,
+                              log.actorTag,
+                              group.members
+                            )}
+                          </span>{' '}
+                          —{' '}
+                          <span className="font-semibold">
+                            «{stripDiscriminatorTag(log.targetTitle)}»
+                          </span>
+                          :{' '}
+                          <span className="text-slate-600 dark:text-slate-300">
+                            {stripDiscriminatorTag(log.description)}
+                          </span>
+                        </div>
+
+                        {log.oldAmountBase !== undefined &&
+                          log.newAmountBase !== undefined &&
+                          log.oldAmountBase !== log.newAmountBase && (
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] tabular-nums">
+                              <span className="line-through text-rose-500">
+                                {formatCurrency(
+                                  log.oldAmountBase,
+                                  group.baseCurrency
+                                )}
+                              </span>
+                              <ArrowLeft className="w-3 h-3 text-slate-400 shrink-0" />
+                              <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                {formatCurrency(
+                                  log.newAmountBase,
+                                  group.baseCurrency
+                                )}
+                              </span>
+                            </div>
+                          )}
+                      </div>
+
+                      <div className="text-[11px] text-slate-400 tabular-nums shrink-0">
+                        {formatPersianDateTime(log.timestamp)}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {deletedTransactions.length === 0 ? (
+                  <div className="py-8 text-center text-xs text-slate-500">
+                    سطل زباله خالی است.
+                  </div>
+                ) : (
+                  deletedTransactions.map((tx) => {
+                    const canModify = canMemberModifyTransaction(group, tx);
+                    return (
+                      <div
+                        key={tx.id}
+                        className="p-3 rounded-xl bg-stone-50 dark:bg-slate-800/50 border border-stone-200 dark:border-slate-800 flex items-center justify-between gap-2.5 min-w-0"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100 truncate">
+                            {tx.title}
+                          </div>
+                          <div className="text-[11px] text-slate-500 tabular-nums mt-0.5 truncate">
+                            {formatCurrency(tx.amount, tx.currency)} ·{' '}
+                            {getCategoryMeta(tx.category, group).nameFa}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={!canModify}
+                            onClick={() => onRestoreTransaction(tx.id)}
+                            className="w-9 h-9 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-40 text-white flex items-center justify-center transition-colors cursor-pointer"
+                            aria-label="بازیابی تراکنش"
+                            title="بازیابی تراکنش"
+                          >
+                            <RotateCcw className="w-4 h-4" />
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={!canModify}
+                            onClick={() => onPermanentDeleteTransaction(tx.id)}
+                            className="w-9 h-9 rounded-xl bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-rose-700 dark:text-rose-300 disabled:opacity-40 flex items-center justify-center transition-colors cursor-pointer"
+                            aria-label="حذف دائمی تراکنش"
+                            title="حذف دائمی"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ==================================================================
+          TAB 4: GROUP PERMISSIONS, CURRENCY & LIFECYCLE (تنظیمات گروه)
+         ================================================================== */}
+      {activeSettingsSection === 'group' && (
+        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 sm:p-6 space-y-4 min-w-0 overflow-hidden">
+          <h3 className="text-base font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2 border-b border-stone-100 dark:border-slate-800 pb-3.5">
             <ShieldCheck className="w-5 h-5 text-teal-600 dark:text-teal-400 shrink-0" />
             <span>تنظیمات دسترسی و وضعیت گروه</span>
           </h3>
 
           {/* Group Notification Mute */}
-          <div className="p-3 rounded-xl bg-stone-50 dark:bg-slate-800/50 border border-stone-200 dark:border-slate-700 flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
+          <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800/50 border border-stone-200 dark:border-slate-700 flex items-center justify-between gap-3 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
               <Bell className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-              <span className="text-xs font-bold text-slate-900 dark:text-slate-100">
+              <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                 اعلان‌های این گروه
               </span>
             </div>
             <button
               type="button"
               onClick={() => onToggleMuteGroup(group.id)}
-              className={`min-h-[34px] px-3 py-1 rounded-xl text-xs font-semibold flex items-center gap-1.5 shrink-0 transition-colors ${
+              className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 shrink-0 whitespace-nowrap transition-colors cursor-pointer ${
                 isGroupMuted
                   ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300'
                   : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
@@ -1438,12 +1521,12 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
             >
               {isGroupMuted ? (
                 <>
-                  <VolumeX className="w-3.5 h-3.5" />
+                  <VolumeX className="w-3.5 h-3.5 shrink-0" />
                   <span>بی‌صدا</span>
                 </>
               ) : (
                 <>
-                  <Volume2 className="w-3.5 h-3.5" />
+                  <Volume2 className="w-3.5 h-3.5 shrink-0" />
                   <span>فعال</span>
                 </>
               )}
@@ -1451,38 +1534,43 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
           </div>
 
           {/* Permission Mode */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            <button
-              type="button"
-              disabled={Boolean(group.isArchived)}
-              onClick={() => handleChangePermissionMode('open')}
-              className={`p-3 rounded-xl border text-right flex items-center gap-2.5 transition-all ${
-                group.permissionMode === 'open'
-                  ? 'border-teal-600 bg-teal-50/40 dark:bg-teal-950/30 dark:border-teal-500'
-                  : 'border-stone-200 dark:border-slate-800'
-              }`}
-            >
-              <Unlock className="w-4 h-4 text-teal-600 shrink-0" />
-              <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                ویرایش آزاد برای همه اعضا
-              </div>
-            </button>
+          <div className="space-y-2">
+            <span className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+              سطح دسترسی ویرایش و حذف تراکنش‌ها:
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={Boolean(group.isArchived)}
+                onClick={() => handleChangePermissionMode('open')}
+                className={`min-h-[46px] p-3 rounded-xl border text-right flex items-center gap-2.5 transition-all cursor-pointer ${
+                  group.permissionMode === 'open'
+                    ? 'border-teal-600 bg-teal-50/40 dark:bg-teal-950/30 dark:border-teal-500'
+                    : 'border-stone-200 dark:border-slate-800'
+                }`}
+              >
+                <Unlock className="w-4 h-4 text-teal-600 shrink-0" />
+                <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                  ویرایش آزاد برای همه اعضا
+                </div>
+              </button>
 
-            <button
-              type="button"
-              disabled={Boolean(group.isArchived)}
-              onClick={() => handleChangePermissionMode('restricted')}
-              className={`p-3 rounded-xl border text-right flex items-center gap-2.5 transition-all ${
-                group.permissionMode === 'restricted'
-                  ? 'border-teal-600 bg-teal-50/40 dark:bg-teal-950/30 dark:border-teal-500'
-                  : 'border-stone-200 dark:border-slate-800'
-              }`}
-            >
-              <Lock className="w-4 h-4 text-teal-600 shrink-0" />
-              <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
-                فقط ثبت‌کننده یا مدیر گروه
-              </div>
-            </button>
+              <button
+                type="button"
+                disabled={Boolean(group.isArchived)}
+                onClick={() => handleChangePermissionMode('restricted')}
+                className={`min-h-[46px] p-3 rounded-xl border text-right flex items-center gap-2.5 transition-all cursor-pointer ${
+                  group.permissionMode === 'restricted'
+                    ? 'border-teal-600 bg-teal-50/40 dark:bg-teal-950/30 dark:border-teal-500'
+                    : 'border-stone-200 dark:border-slate-800'
+                }`}
+              >
+                <Lock className="w-4 h-4 text-teal-600 shrink-0" />
+                <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                  فقط ثبت‌کننده یا مدیر گروه
+                </div>
+              </button>
+            </div>
           </div>
 
           {/* Base Currency */}
@@ -1500,7 +1588,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                 })
               }
               ariaLabel="ارز پایه گروه"
-              selectClassName="w-full min-h-[38px] px-3 py-1.5 rounded-xl bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-slate-100"
+              selectClassName="w-full min-h-[42px] px-3 py-2 rounded-xl bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-xs sm:text-sm font-bold text-slate-900 dark:text-slate-100"
             />
           </div>
 
@@ -1509,16 +1597,16 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
             <button
               type="button"
               onClick={() => onToggleArchiveGroup(group)}
-              className="min-h-[40px] px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-300 text-xs font-semibold flex items-center justify-center gap-1.5"
+              className="min-h-[44px] px-3 py-2 rounded-xl bg-amber-50 dark:bg-amber-950/30 hover:bg-amber-100 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-300 text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               {group.isArchived ? (
                 <>
-                  <ArchiveRestore className="w-3.5 h-3.5" />
+                  <ArchiveRestore className="w-4 h-4 shrink-0" />
                   <span>خروج از آرشیو</span>
                 </>
               ) : (
                 <>
-                  <Archive className="w-3.5 h-3.5" />
+                  <Archive className="w-4 h-4 shrink-0" />
                   <span>آرشیو گروه</span>
                 </>
               )}
@@ -1528,9 +1616,9 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
               type="button"
               disabled={group.creatorUserId === currentUser.userId}
               onClick={() => setShowLeaveConfirm(true)}
-              className="min-h-[40px] px-3 py-2 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 disabled:opacity-40 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5"
+              className="min-h-[44px] px-3 py-2 rounded-xl bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 disabled:opacity-40 text-slate-700 dark:text-slate-200 text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" />
+              <LogOut className="w-4 h-4 shrink-0" />
               <span>خروج از گروه</span>
             </button>
 
@@ -1541,23 +1629,23 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                 setConfirmGroupNameInput('');
                 setShowDeleteConfirmModal(true);
               }}
-              className="min-h-[40px] px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 border border-rose-200 dark:border-rose-800 disabled:opacity-40 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center justify-center gap-1.5"
+              className="min-h-[44px] px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 border border-rose-200 dark:border-rose-800 disabled:opacity-40 text-rose-700 dark:text-rose-300 text-xs font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <Trash2 className="w-4 h-4 shrink-0" />
               <span>حذف کامل گروه</span>
             </button>
           </div>
 
           {showLeaveConfirm && (
             <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 space-y-2.5">
-              <p className="text-xs text-slate-700 dark:text-slate-300">
+              <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
                 آیا از خروج از گروه «{group.name}» اطمینان دارید؟ سوابق هزینه‌های قبلی حفظ می‌شود.
               </p>
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setShowLeaveConfirm(false)}
-                  className="px-3 py-1 text-xs text-slate-500"
+                  className="min-h-[36px] px-3 py-1 text-xs text-slate-500"
                 >
                   انصراف
                 </button>
@@ -1567,7 +1655,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
                     setShowLeaveConfirm(false);
                     onLeaveGroup(group);
                   }}
-                  className="px-3.5 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold"
+                  className="min-h-[36px] px-4 py-1 rounded-lg bg-rose-600 text-white text-xs font-semibold"
                 >
                   تایید خروج
                 </button>
@@ -1575,7 +1663,7 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
             </div>
           )}
         </div>
-      </div>
+      )}
 
       {/* Permanent Delete Confirmation Modal */}
       {showDeleteConfirmModal && (

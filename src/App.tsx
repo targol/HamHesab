@@ -1278,7 +1278,7 @@ export default function App() {
   const myNetBalance = myBalanceObj ? myBalanceObj.netBalanceBase : 0;
 
   return (
-    <div className="min-h-screen w-full max-w-full overflow-x-hidden flex flex-col bg-stone-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-24">
+    <div className="min-h-screen w-full max-w-full overflow-x-clip flex flex-col bg-stone-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 pb-[calc(6rem+env(safe-area-inset-bottom))]">
       {/* Ultra-Minimal Top Header:
           Top-Right (RTL start): Compact circular Profile Avatar Icon (+ Back arrow when inside a group)
           Center: Current screen title ("هم‌حساب" on home, or active group's name inside a group)
@@ -1352,7 +1352,7 @@ export default function App() {
       )}
 
       {/* Main Content Container */}
-      <main className="flex-1 max-w-4xl w-full min-w-0 mx-auto px-3.5 sm:px-6 py-4 sm:py-5 space-y-5 overflow-x-hidden">
+      <main className="flex-1 max-w-4xl w-full min-w-0 mx-auto px-3.5 sm:px-6 py-4 sm:py-5 space-y-5 overflow-x-clip">
         {!currentGroup ? (
           /* ==================================================================
              GROUPS LIST HOME SCREEN (No group tabs shown here)
@@ -1846,9 +1846,10 @@ export default function App() {
             )}
 
             {/* TAB 3: REPORTS (گزارش‌ها) */}
-            {activeTab === 'analytics' && (
+            {activeTab === 'analytics' && currentUser && (
               <AnalyticsAndRecurringView
                 group={currentGroup}
+                currentUser={currentUser}
                 transactions={db.transactions}
                 totalGroupExpenseBase={totalGroupExpenseBase}
                 myTotalShareBase={myTotalShareBase}
@@ -1928,9 +1929,9 @@ export default function App() {
       {currentGroup && (
         <nav
           aria-label="منوی گروه"
-          className="fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-stone-200 dark:border-slate-800"
+          className="fixed bottom-0 left-0 right-0 z-40 min-h-16 pb-[env(safe-area-inset-bottom)] bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-stone-200 dark:border-slate-800"
         >
-          <div className="max-w-lg mx-auto h-full grid grid-cols-4 items-center px-2">
+          <div className="max-w-lg mx-auto h-16 grid grid-cols-4 items-center px-2">
             {GROUP_BOTTOM_TABS.map((tab) => {
               const Icon = tab.icon;
               const isActive = activeTab === tab.id;

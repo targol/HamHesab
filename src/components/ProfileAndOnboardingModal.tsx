@@ -168,7 +168,7 @@ export const ProfileAndOnboardingModal: React.FC<
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-xs p-0 sm:p-4">
       <div
-        className="w-full max-w-md max-h-[92vh] overflow-y-auto overflow-x-hidden rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 shadow-2xl"
+        className="w-full max-w-md max-h-[92vh] overflow-y-auto overflow-x-hidden rounded-t-3xl sm:rounded-2xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 shadow-2xl pb-[env(safe-area-inset-bottom)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-5 py-4 border-b border-stone-200 dark:border-slate-800">
@@ -279,8 +279,8 @@ export const ProfileAndOnboardingModal: React.FC<
           </div>
 
           {/* App Settings: PWA Install Button (Exclusively here!) & Theme Toggle */}
-          <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800/50 border border-stone-200 dark:border-slate-700 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-slate-800/50 border border-stone-200 dark:border-slate-700 space-y-3 min-w-0">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0">
               <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
                 نصب نسخه وب‌اپلیکیشن (PWA)
               </div>
@@ -288,23 +288,23 @@ export const ProfileAndOnboardingModal: React.FC<
             </div>
 
             {onToggleTheme && (
-              <div className="pt-2.5 border-t border-stone-200/70 dark:border-slate-700/70 flex items-center justify-between gap-3">
-                <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+              <div className="pt-2.5 border-t border-stone-200/70 dark:border-slate-700/70 flex items-center justify-between gap-3 min-w-0">
+                <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
                   حالت نمایش برنامه
                 </div>
                 <button
                   type="button"
                   onClick={onToggleTheme}
-                  className="min-h-[34px] px-3 py-1 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5"
+                  className="min-h-[36px] px-3 py-1 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0"
                 >
                   {isDark ? (
                     <>
-                      <Sun className="w-3.5 h-3.5 text-amber-400" />
+                      <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                       <span>حالت شب (تیره)</span>
                     </>
                   ) : (
                     <>
-                      <Moon className="w-3.5 h-3.5 text-slate-600" />
+                      <Moon className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                       <span>حالت روز (روشن)</span>
                     </>
                   )}
@@ -312,17 +312,17 @@ export const ProfileAndOnboardingModal: React.FC<
               </div>
             )}
 
-            <div className="pt-2.5 border-t border-stone-200/70 dark:border-slate-700/70 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
+            <div className="pt-2.5 border-t border-stone-200/70 dark:border-slate-700/70 flex items-center justify-between gap-3 min-w-0">
+              <div className="flex items-center gap-2 min-w-0">
                 <Bell className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-                <div className="text-xs font-bold text-slate-900 dark:text-slate-100">
+                <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
                   اعلان‌های مرورگر
                 </div>
               </div>
               <button
                 type="button"
                 onClick={handleToggleBrowserNotifications}
-                className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors ${
+                className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                   browserNotifEnabled
                     ? 'bg-teal-600 text-white'
                     : 'bg-stone-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
