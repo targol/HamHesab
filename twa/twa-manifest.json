@@ -20,8 +20,8 @@
     "path": "./android.keystore",
     "alias": "hamhesab"
   },
-  "appVersionName": "1.2.1",
-  "appVersionCode": 4,
+  "appVersionName": "1.3.0",
+  "appVersionCode": 5,
   "shortcuts": [],
   "generatorApp": "bubblewrap-cli",
   "webManifestUrl": "https://hamhesab.pages.dev/manifest.webmanifest",
@@ -41,5 +41,5 @@
     "https://ba843550.hamhesab.pages.dev"
   ],
   "retainedBundles": [],
-  "appVersion": "1.2.1"
+  "appVersion": "1.3.0"
 }

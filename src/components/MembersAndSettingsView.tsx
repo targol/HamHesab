@@ -54,6 +54,7 @@ import {
   getCategoryMeta,
   getGroupCategories,
   stripDiscriminatorTag,
+  encodeGroupInviteToken,
 } from '../utils/formatters';
 import {
   canMemberModifyTransaction,
@@ -167,7 +168,13 @@ export const MembersAndSettingsView: React.FC<MembersAndSettingsViewProps> = ({
     setTimeout(() => setStatusMessage(null), 5000);
   };
 
-  const fullInviteUrl = `${window.location.origin}/?invite=${group.inviteCode}`;
+  const groupInviteToken = useMemo(
+    () => encodeGroupInviteToken(group),
+    [group]
+  );
+  const fullInviteUrl = groupInviteToken
+    ? `${window.location.origin}/?invite=${group.inviteCode}&g=${groupInviteToken}`
+    : `${window.location.origin}/?invite=${group.inviteCode}`;
 
   const handleCopyCodeOnly = async () => {
     try {

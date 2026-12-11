@@ -294,11 +294,11 @@ class SmartCloudflareD1StorageService implements IStorageService {
       const mergedGroups = [...unsyncedLocalGroups, ...cloudGroups];
 
       const currentUser = local.users.find((u) => u.userId === local.currentUserId);
-      if (currentUser && unsyncedLocalGroups.length > 0) {
-        for (const ug of unsyncedLocalGroups) {
+      if (currentUser && local.groups.length > 0) {
+        for (const lg of local.groups) {
           this.apiRequest('/api/groups', {
             method: 'POST',
-            body: JSON.stringify({ creator: currentUser, group: ug }),
+            body: JSON.stringify({ creator: currentUser, group: lg }),
           });
         }
       }
@@ -350,18 +350,35 @@ class SmartCloudflareD1StorageService implements IStorageService {
   }
 
   async lookupGroupByInviteCode(inviteCode: string): Promise<Group | null> {
+    const normalizedTarget = inviteCode
+      .replace(/[^A-Z0-9]/gi, '')
+      .toUpperCase();
+    const local = this.getLocalDb();
+    const localFound = local.groups.find(
+      (g) =>
+        g.inviteCode.replace(/[^A-Z0-9]/gi, '').toUpperCase() ===
+        normalizedTarget
+    );
+    if (localFound) {
+      const currentUser = local.users.find(
+        (u) => u.userId === local.currentUserId
+      );
+      if (currentUser) {
+        this.apiRequest('/api/groups', {
+          method: 'POST',
+          body: JSON.stringify({ creator: currentUser, group: localFound }),
+        });
+      }
+      return localFound;
+    }
+
     const cloudRes = await this.apiRequest<{ group: Group | null }>(
       `/api/groups?inviteCode=${encodeURIComponent(inviteCode.trim())}`
     );
     if (cloudRes.data?.group) {
       return cloudRes.data.group;
     }
-    const local = this.getLocalDb();
-    return (
-      local.groups.find(
-        (g) => g.inviteCode.toUpperCase() === inviteCode.trim().toUpperCase()
-      ) || null
-    );
+    return null;
   }
 
   async createGroupInCloud(

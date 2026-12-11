@@ -383,8 +383,193 @@ export function toEnglishDigits(input: string): string {
     '۷': '7',
     '۸': '8',
     '۹': '9',
+    '٠': '0',
+    '١': '1',
+    '٢': '2',
+    '٣': '3',
+    '٤': '4',
+    '٥': '5',
+    '٦': '6',
+    '٧': '7',
+    '٨': '8',
+    '٩': '9',
   };
-  return input.replace(/[۰-۹]/g, (d) => map[d] || d);
+  return String(input || '').replace(/[۰-۹٠-٩]/g, (d) => map[d] || d);
+}
+
+/**
+ * Normalizes any user-typed numeric string (supporting Persian digits ۰-۹, Arabic digits ٠-٩,
+ * commas, thousand separators, and decimal points) into a clean English numeric string.
+ */
+export function normalizeNumericInput(raw: string): string {
+  const en = toEnglishDigits(raw || '')
+    .replace(/[,٬،\s_]/g, '')
+    .replace(/[/٫]/g, '.');
+  // Keep only digits and at most one decimal dot
+  const cleaned = en.replace(/[^0-9.]/g, '');
+  const parts = cleaned.split('.');
+  if (parts.length <= 1) return cleaned;
+  return `${parts[0]}.${parts.slice(1).join('')}`;
+}
+
+export function parseFlexibleNumber(raw: string | number | undefined): number {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+  if (!raw) return 0;
+  const norm = normalizeNumericInput(String(raw));
+  const parsed = parseFloat(norm);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+// ============================================================================
+// Accurate Bidirectional Solar Hijri (Jalali / شمسی) ↔ Gregorian Conversion
+// ============================================================================
+
+export function gregorianToJalali(
+  gy: number,
+  gm: number,
+  gd: number
+): { jy: number; jm: number; jd: number } {
+  const g_d_m = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334];
+  const gy2 = gm > 2 ? gy + 1 : gy;
+  let days =
+    355666 +
+    365 * gy +
+    Math.floor((gy2 + 3) / 4) -
+    Math.floor((gy2 + 99) / 100) +
+    Math.floor((gy2 + 399) / 400) +
+    gd +
+    g_d_m[gm - 1];
+  let jy = -1595 + 33 * Math.floor(days / 12053);
+  days %= 12053;
+  jy += 4 * Math.floor(days / 1461);
+  days %= 1461;
+  if (days > 365) {
+    jy += Math.floor((days - 1) / 365);
+    days = (days - 1) % 365;
+  }
+  const jm =
+    days < 186
+      ? 1 + Math.floor(days / 31)
+      : 7 + Math.floor((days - 186) / 30);
+  const jd = 1 + (days < 186 ? days % 31 : (days - 186) % 30);
+  return { jy, jm, jd };
+}
+
+export function jalaliToGregorian(
+  jy: number,
+  jm: number,
+  jd: number
+): { gy: number; gm: number; gd: number } {
+  const jy1 = jy + 1595;
+  let days =
+    -355668 +
+    365 * jy1 +
+    Math.floor(jy1 / 33) * 8 +
+    Math.floor(((jy1 % 33) + 3) / 4) +
+    jd +
+    (jm < 7 ? (jm - 1) * 31 : (jm - 7) * 30 + 186);
+  let gy = 400 * Math.floor(days / 146097);
+  days %= 146097;
+  if (days > 36524) {
+    gy += 100 * Math.floor(--days / 36524);
+    days %= 36524;
+    if (days >= 365) days++;
+  }
+  gy += 4 * Math.floor(days / 1461);
+  days %= 1461;
+  if (days > 365) {
+    gy += Math.floor((days - 1) / 365);
+    days = (days - 1) % 365;
+  }
+  let gd = days + 1;
+  const sal_a = [
+    0,
+    31,
+    (gy % 4 === 0 && gy % 100 !== 0) || gy % 400 === 0 ? 29 : 28,
+    31,
+    30,
+    31,
+    30,
+    31,
+    31,
+    30,
+    31,
+    30,
+    31,
+  ];
+  let gm = 0;
+  for (gm = 0; gm < 13 && gd > sal_a[gm]; gm++) {
+    gd -= sal_a[gm];
+  }
+  return { gy, gm, gd };
+}
+
+export function isJalaliLeapYear(jy: number): boolean {
+  const r = (((jy + 1595) % 33) + 33) % 33;
+  return [1, 5, 9, 13, 17, 22, 26, 30].includes(r);
+}
+
+export function getJalaliMonthDays(jy: number, jm: number): number {
+  if (jm >= 1 && jm <= 6) return 31;
+  if (jm >= 7 && jm <= 11) return 30;
+  return isJalaliLeapYear(jy) ? 30 : 29;
+}
+
+export function isoDateToJalaliParts(isoOrDate?: string): {
+  jy: number;
+  jm: number;
+  jd: number;
+} {
+  try {
+    if (isoOrDate && /^\d{4}-\d{2}-\d{2}$/.test(isoOrDate.trim())) {
+      const [y, m, d] = isoOrDate
+        .trim()
+        .split('-')
+        .map((n) => parseInt(n, 10));
+      // If already stored as a Jalali year (e.g. 1400..1450)
+      if (y >= 1350 && y <= 1500) {
+        return { jy: y, jm: m, jd: d };
+      }
+      return gregorianToJalali(y, m, d);
+    }
+    const dt = isoOrDate ? new Date(isoOrDate) : new Date();
+    if (!isNaN(dt.getTime())) {
+      return gregorianToJalali(
+        dt.getFullYear(),
+        dt.getMonth() + 1,
+        dt.getDate()
+      );
+    }
+  } catch {
+    // fallback below
+  }
+  const now = new Date();
+  return gregorianToJalali(
+    now.getFullYear(),
+    now.getMonth() + 1,
+    now.getDate()
+  );
+}
+
+export function jalaliPartsToIsoDate(
+  jy: number,
+  jm: number,
+  jd: number
+): string {
+  const maxDay = getJalaliMonthDays(jy, jm);
+  const safeDay = Math.max(1, Math.min(maxDay, jd));
+  const { gy, gm, gd } = jalaliToGregorian(jy, jm, safeDay);
+  return `${String(gy).padStart(4, '0')}-${String(gm).padStart(2, '0')}-${String(
+    gd
+  ).padStart(2, '0')}`;
+}
+
+export function formatPersianNumericDate(isoOrDate: string): string {
+  if (!isoOrDate) return '';
+  const { jy, jm, jd } = isoDateToJalaliParts(isoOrDate);
+  return toPersianDigits(
+    `${jy}/${String(jm).padStart(2, '0')}/${String(jd).padStart(2, '0')}`
+  );
 }
 
 /**
@@ -421,21 +606,8 @@ export function getPersianMonthLabel(monthKey: string): string {
  * Converts a Gregorian YYYY-MM-DD or ISO date string to a Persian month key (e.g., "1405-09").
  */
 export function dateToPersianMonthKey(isoOrDate: string): string {
-  try {
-    const d = isoOrDate ? new Date(isoOrDate) : new Date();
-    if (isNaN(d.getTime())) return '1405-09';
-    const parts = new Intl.DateTimeFormat('fa-IR-u-ca-persian', {
-      year: 'numeric',
-      month: '2-digit',
-    }).formatToParts(d);
-    const yearPart = parts.find((p) => p.type === 'year')?.value || '۱۴۰۵';
-    const monthPart = parts.find((p) => p.type === 'month')?.value || '۰۹';
-    const enYear = toEnglishDigits(yearPart);
-    const enMonth = toEnglishDigits(monthPart).padStart(2, '0');
-    return `${enYear}-${enMonth}`;
-  } catch {
-    return '1405-09';
-  }
+  const { jy, jm } = isoDateToJalaliParts(isoOrDate);
+  return `${jy}-${String(jm).padStart(2, '0')}`;
 }
 
 export function formatNumber(value: number, maxFractionDigits = 0): string {
@@ -475,13 +647,10 @@ export function getDefaultExchangeRate(
 export function formatPersianDate(isoOrDate: string): string {
   if (!isoOrDate) return '';
   try {
-    const date = new Date(isoOrDate);
-    if (isNaN(date.getTime())) return isoOrDate;
-    return new Intl.DateTimeFormat('fa-IR', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-    }).format(date);
+    const { jy, jm, jd } = isoDateToJalaliParts(isoOrDate);
+    const monthName =
+      PERSIAN_MONTH_NAMES.find((m) => parseInt(m.num, 10) === jm)?.name || '';
+    return `${toPersianDigits(jd)} ${monthName} ${toPersianDigits(jy)}`;
   } catch {
     return isoOrDate;
   }
@@ -491,14 +660,11 @@ export function formatPersianDateTime(iso: string): string {
   if (!iso) return '';
   try {
     const date = new Date(iso);
-    if (isNaN(date.getTime())) return iso;
-    return new Intl.DateTimeFormat('fa-IR', {
-      year: 'numeric',
-      month: 'short',
-      day: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(date);
+    const baseDate = formatPersianDate(iso);
+    if (isNaN(date.getTime())) return baseDate || iso;
+    const hh = toPersianDigits(String(date.getHours()).padStart(2, '0'));
+    const mm = toPersianDigits(String(date.getMinutes()).padStart(2, '0'));
+    return `${baseDate}، ساعت ${hh}:${mm}`;
   } catch {
     return iso;
   }
@@ -570,6 +736,149 @@ export function generateUUID(): string {
 export function generateInviteCode(prefix = 'HAM'): string {
   const num = Math.floor(1000 + Math.random() * 9000);
   return `${prefix.toUpperCase()}-${num}`;
+}
+
+/**
+ * Smart Invite Code & URL Parser:
+ * Accepts any of:
+ * - "HAM-2525", "ham2525", "HAM 2525", "HAM-۲۵۲۵"
+ * - Full URLs like "https://hamhesab.pages.dev/?invite=HAM-2525" or "https://hamhesab.pages.dev/?invite=HAM-2525&g=..."
+ * Returns the normalized invite code (e.g. "HAM-2525") and any embedded group token (`g`).
+ */
+export function parseInviteInput(rawInput: string): {
+  inviteCode: string;
+  embeddedGroupToken?: string;
+} {
+  const en = toEnglishDigits(rawInput || '').trim();
+  if (!en) return { inviteCode: '' };
+
+  let candidate = en;
+  let embeddedGroupToken: string | undefined;
+
+  // Check if input is a URL or contains query parameters
+  if (en.includes('invite=') || en.startsWith('http://') || en.startsWith('https://')) {
+    try {
+      const urlObj = en.startsWith('http')
+        ? new URL(en)
+        : new URL(en.startsWith('?') ? `https://hamhesab.pages.dev/${en}` : `https://hamhesab.pages.dev/?${en}`);
+      const inviteParam = urlObj.searchParams.get('invite');
+      const gParam = urlObj.searchParams.get('g');
+      if (inviteParam) {
+        candidate = inviteParam.trim();
+      }
+      if (gParam) {
+        embeddedGroupToken = gParam.trim();
+      }
+    } catch {
+      const inviteMatch = en.match(/[?&]invite=([^&#\s]+)/i);
+      if (inviteMatch?.[1]) {
+        candidate = decodeURIComponent(inviteMatch[1]);
+      }
+      const gMatch = en.match(/[?&]g=([^&#\s]+)/i);
+      if (gMatch?.[1]) {
+        embeddedGroupToken = decodeURIComponent(gMatch[1]);
+      }
+    }
+  }
+
+  // Extract standard pattern like HAM-2525, TRIP-4829, HOME-1234, or HAM2525
+  const codePattern = candidate.toUpperCase().match(/([A-Z]{2,6})\s*[-_]?\s*(\d{3,6})/);
+  if (codePattern) {
+    return {
+      inviteCode: `${codePattern[1]}-${codePattern[2]}`,
+      embeddedGroupToken,
+    };
+  }
+
+  return {
+    inviteCode: candidate.toUpperCase().replace(/\s+/g, ''),
+    embeddedGroupToken,
+  };
+}
+
+/**
+ * Encodes a compact, portable group metadata token (`g`) for invite links so
+ * opening or pasting an invite link works immediately even before D1 sync completes.
+ */
+export function encodeGroupInviteToken(group: Group): string {
+  try {
+    const compact = {
+      i: group.id,
+      c: group.inviteCode,
+      n: group.name,
+      b: group.baseCurrency,
+      u: group.creatorUserId,
+      t: group.createdAt,
+      m: group.members.slice(0, 12).map((m) => ({
+        i: m.id,
+        n: m.name,
+        u: m.linkedUserId,
+        g: m.linkedUserTag,
+        c: m.avatarColor,
+        a: m.isAdmin ? 1 : 0,
+        s: m.defaultShares ?? 1,
+      })),
+    };
+    return btoa(encodeURIComponent(JSON.stringify(compact)));
+  } catch {
+    return '';
+  }
+}
+
+export function decodeGroupInviteToken(token?: string): Group | null {
+  if (!token) return null;
+  try {
+    const json = decodeURIComponent(atob(token.trim()));
+    const parsed = JSON.parse(json) as {
+      i?: string;
+      c?: string;
+      n?: string;
+      b?: string;
+      u?: string;
+      t?: string;
+      m?: Array<{
+        i: string;
+        n: string;
+        u?: string;
+        g?: string;
+        c?: string;
+        a?: number;
+        s?: number;
+      }>;
+    };
+    if (!parsed.i || !parsed.c || !parsed.n) return null;
+    const nowIso = new Date().toISOString();
+    const members: Member[] = Array.isArray(parsed.m)
+      ? parsed.m.map((item) => ({
+          id: item.i,
+          name: item.n,
+          linkedUserId: item.u,
+          linkedUserTag: item.g,
+          avatarColor: item.c || '#0d9488',
+          isAdmin: Boolean(item.a),
+          defaultPercentage: 0,
+          defaultShares: item.s ?? 1,
+          joinedAt: parsed.t || nowIso,
+        }))
+      : [];
+    return {
+      id: parsed.i,
+      inviteCode: parsed.c.toUpperCase(),
+      name: parsed.n,
+      type: 'trip',
+      baseCurrency: parsed.b || 'IRT',
+      permissionMode: 'open',
+      defaultSplitMethod: 'equal',
+      creatorUserId: parsed.u || '',
+      isArchived: false,
+      createdAt: parsed.t || nowIso,
+      activeMemberId: members[0]?.id || '',
+      members,
+      customCategories: getDefaultGroupCategories(parsed.i),
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**

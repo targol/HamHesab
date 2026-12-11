@@ -16,10 +16,11 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
 
     // Lookup single group by inviteCode for the "Join Group via Invite Code" modal
     if (inviteCode) {
+      const cleanedInvite = inviteCode.trim();
       const groupRow = await env.DB.prepare(
-        `SELECT * FROM groups WHERE UPPER(invite_code) = UPPER(?)`
+        `SELECT * FROM groups WHERE REPLACE(UPPER(invite_code), '-', '') = REPLACE(UPPER(?), '-', '')`
       )
-        .bind(inviteCode.trim())
+        .bind(cleanedInvite)
         .first();
 
       if (!groupRow) {
@@ -376,14 +377,10 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
       );
     }
 
-    // 2. Insert or update the group record in `groups` (silently default type to 'trip' for D1 CHECK constraint compatibility)
+    // 2. Insert or update the group record in `groups` (silently default type to 'trip' and default_split_method to 'equal' for D1 CHECK constraint compatibility)
     const safeType = g.type === 'household' ? 'household' : 'trip';
     const safeBaseCurrency = (g.baseCurrency || 'IRT').trim().toUpperCase();
-    const safeSplitMethod = ['equal', 'exact', 'percentage', 'shares'].includes(
-      g.defaultSplitMethod
-    )
-      ? g.defaultSplitMethod
-      : 'equal';
+    const safeSplitMethod = 'equal';
 
     statements.push(
       env.DB.prepare(

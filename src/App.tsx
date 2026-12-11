@@ -40,8 +40,11 @@ import {
   formatCurrency,
   formatMemberDisplayName,
   formatPersianDate,
+  formatPersianDateTime,
+  formatPersianNumericDate,
   getCategoryMeta,
   getGroupCategories,
+  parseInviteInput,
 } from './utils/formatters';
 import {
   buildPersianShareSummaryText,
@@ -119,6 +122,7 @@ export default function App() {
   const [isNewGroupModalOpen, setIsNewGroupModalOpen] = useState(false);
   const [isJoinInviteModalOpen, setIsJoinInviteModalOpen] = useState(false);
   const [urlInviteCode, setUrlInviteCode] = useState<string>('');
+  const [urlGroupToken, setUrlGroupToken] = useState<string>('');
   const [isNotifPopoverOpen, setIsNotifPopoverOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
 
@@ -145,14 +149,20 @@ export default function App() {
     }
   }, [isDark]);
 
-  // Initial load + URL ?invite=CODE detection
+  // Initial load + URL ?invite=CODE (&g=TOKEN) detection
   useEffect(() => {
     storageService.loadDatabase().then((loaded) => {
       setDb(loaded);
+      const { inviteCode: code, embeddedGroupToken: groupToken } =
+        parseInviteInput(window.location.href);
       const params = new URLSearchParams(window.location.search);
-      const code = params.get('invite');
-      if (code) {
-        setUrlInviteCode(code.trim().toUpperCase());
+      const hasInviteParam =
+        params.has('invite') || params.has('code') || params.has('g');
+      if (hasInviteParam && code) {
+        setUrlInviteCode(code);
+        if (groupToken) {
+          setUrlGroupToken(groupToken);
+        }
         if (loaded.hasCompletedOnboarding && loaded.currentUserId) {
           setIsJoinInviteModalOpen(true);
         }
@@ -1245,8 +1255,8 @@ export default function App() {
         tx.baseAmount,
         `"${payerNames}"`,
         tx.splitMethod,
-        tx.date,
-        tx.createdAt,
+        `"${formatPersianNumericDate(tx.date)}"`,
+        `"${formatPersianDateTime(tx.createdAt)}"`,
         `"${(tx.note || '').replace(/"/g, '""')}"`,
       ].join(',');
     });
@@ -1978,9 +1988,11 @@ export default function App() {
           <JoinGroupByInviteModal
             isOpen={isJoinInviteModalOpen}
             initialInviteCode={urlInviteCode}
+            initialGroupToken={urlGroupToken}
             onClose={() => {
               setIsJoinInviteModalOpen(false);
               setUrlInviteCode('');
+              setUrlGroupToken('');
             }}
             currentUser={currentUser}
             allGroups={db.groups}

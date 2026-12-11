@@ -2,10 +2,16 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2, KeyRound, UserPlus, Users, X } from 'lucide-react';
 import { Group, UserProfile } from '../types';
 import { storageService } from '../services/storageService';
+import {
+  decodeGroupInviteToken,
+  getDefaultGroupCategories,
+  parseInviteInput,
+} from '../utils/formatters';
 
 interface JoinGroupByInviteModalProps {
   isOpen: boolean;
   initialInviteCode?: string;
+  initialGroupToken?: string;
   onClose: () => void;
   currentUser: UserProfile;
   allGroups: Group[];
@@ -19,6 +25,7 @@ interface JoinGroupByInviteModalProps {
 export const JoinGroupByInviteModal: React.FC<JoinGroupByInviteModalProps> = ({
   isOpen,
   initialInviteCode = '',
+  initialGroupToken = '',
   onClose,
   currentUser,
   allGroups,
@@ -36,45 +43,71 @@ export const JoinGroupByInviteModal: React.FC<JoinGroupByInviteModalProps> = ({
     setClaimOfflineSlotId('');
     if (initialInviteCode) {
       setInviteCodeInput(initialInviteCode);
-      lookupGroup(initialInviteCode);
+      lookupGroup(initialInviteCode, initialGroupToken);
     } else {
       setInviteCodeInput('');
       setMatchedGroup(null);
     }
-  }, [isOpen, initialInviteCode]);
+  }, [isOpen, initialInviteCode, initialGroupToken]);
 
   if (!isOpen) return null;
 
-  const lookupGroup = async (codeStr: string): Promise<Group | null> => {
-    const raw = codeStr.trim().toUpperCase();
-    if (!raw) return null;
+  const normalizeCodeForMatch = (code: string): string =>
+    code.replace(/[^A-Z0-9]/gi, '').toUpperCase();
+
+  const lookupGroup = async (
+    rawInputStr: string,
+    explicitToken?: string
+  ): Promise<Group | null> => {
+    const { inviteCode: code, embeddedGroupToken: groupToken } =
+      parseInviteInput(rawInputStr);
+    if (!code) return null;
 
     setIsSearching(true);
     setErrorText(null);
 
+    const normalizedTarget = normalizeCodeForMatch(code);
     const localFound = allGroups.find(
-      (g) => g.inviteCode.toUpperCase() === raw
+      (g) => normalizeCodeForMatch(g.inviteCode) === normalizedTarget
     );
-    const group =
-      localFound || (await storageService.lookupGroupByInviteCode(raw));
+
+    let group =
+      localFound || (await storageService.lookupGroupByInviteCode(code));
+
+    if (!group) {
+      const fallback = decodeGroupInviteToken(explicitToken || groupToken);
+      if (fallback) {
+        group = fallback;
+      }
+    }
 
     setMatchedGroup(group);
     setIsSearching(false);
 
     if (!group) {
-      setErrorText(`گروهی با کد دعوت «${raw}» یافت نشد.`);
+      setErrorText(
+        `گروهی با کد دعوت «${code}» یافت نشد. در صورتی که سازنده گروه آن را در دستگاه دیگری ساخته، از او بخواهید «لینک مستقیم دعوت» را از بخش تنظیمات گروه کپی و برایتان ارسال کند.`
+      );
     }
     return group;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    let targetGroup = matchedGroup;
-    const rawCode = inviteCodeInput.trim().toUpperCase();
-    if (!rawCode) return;
+    const { inviteCode: code, embeddedGroupToken: groupToken } =
+      parseInviteInput(inviteCodeInput);
+    if (!code) return;
 
-    if (!targetGroup || targetGroup.inviteCode.toUpperCase() !== rawCode) {
-      targetGroup = await lookupGroup(rawCode);
+    let targetGroup = matchedGroup;
+    if (
+      !targetGroup ||
+      normalizeCodeForMatch(targetGroup.inviteCode) !==
+        normalizeCodeForMatch(code)
+    ) {
+      targetGroup = await lookupGroup(
+        inviteCodeInput,
+        groupToken || initialGroupToken
+      );
     }
     if (!targetGroup) return;
 
@@ -123,7 +156,7 @@ export const JoinGroupByInviteModal: React.FC<JoinGroupByInviteModalProps> = ({
         <div className="flex items-center justify-between px-5 py-4 border-b border-stone-100 dark:border-slate-800">
           <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">
             <KeyRound className="w-5 h-5 text-teal-600 dark:text-teal-400" />
-            <span>ورود به گروه با کد دعوت</span>
+            <span>ورود به گروه با کد یا لینک دعوت</span>
           </h2>
           <button
             type="button"
@@ -138,31 +171,33 @@ export const JoinGroupByInviteModal: React.FC<JoinGroupByInviteModalProps> = ({
         <form onSubmit={handleSubmit} className="p-5 space-y-5">
           <div className="space-y-2">
             <label className="block text-xs font-medium text-slate-600 dark:text-slate-300">
-              کد دعوت گروه را وارد کنید
+              کد دعوت (مثلاً HAM-2525) یا لینک کامل دعوت را وارد کنید
             </label>
             <input
               type="text"
               autoFocus
               value={inviteCodeInput}
               onChange={(e) => {
-                setInviteCodeInput(e.target.value);
+                const rawVal = e.target.value;
+                setInviteCodeInput(rawVal);
                 setErrorText(null);
+                const { inviteCode: code } = parseInviteInput(rawVal);
                 if (
                   matchedGroup &&
-                  matchedGroup.inviteCode.toUpperCase() !==
-                    e.target.value.trim().toUpperCase()
+                  normalizeCodeForMatch(matchedGroup.inviteCode) !==
+                    normalizeCodeForMatch(code)
                 ) {
                   setMatchedGroup(null);
                 }
               }}
-              placeholder="مثلاً: TRIP-4829"
+              placeholder="HAM-2525 یا لینک دعوت..."
               dir="ltr"
-              className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-base font-mono font-bold text-center uppercase tracking-widest text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+              className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-sm sm:text-base font-mono font-bold text-center text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
             />
           </div>
 
           {errorText && (
-            <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300">
+            <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800 text-xs text-rose-700 dark:text-rose-300 leading-relaxed">
               {errorText}
             </div>
           )}
@@ -224,7 +259,7 @@ export const JoinGroupByInviteModal: React.FC<JoinGroupByInviteModalProps> = ({
 
           {!matchedGroup && (
             <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-              با وارد کردن کد دعوت، به صورت خودکار با نام پروفایل خودتان («
+              با وارد کردن کد دعوت یا چسباندن لینک دعوت، به صورت خودکار با نام پروفایل خودتان («
               {currentUser.displayName}») به اعضای گروه اضافه می‌شوید.
             </p>
           )}
