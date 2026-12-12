@@ -42,6 +42,16 @@ jobs:
         with:
           packages: platform-tools build-tools;35.0.0 platforms;android-35
 
+      - name: Cache Gradle packages & wrapper
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-twa-${{ hashFiles('twa/twa-manifest.json') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-twa-
+
       - name: Install Bubblewrap CLI
         run: npm install -g @bubblewrap/cli
 
@@ -138,9 +148,48 @@ jobs:
             }
           '
 
+          # Remove deprecated jcenter() and prioritize Google's official Maven Central mirror
+          # before mavenCentral() to prevent HTTP 429 rate limits on GitHub Actions runners.
+          node -e '
+            const fs = require("fs");
+            const files = ["build.gradle", "app/build.gradle", "settings.gradle"];
+            const mirrorLine = "maven { url \"https://maven-central.storage-download.googleapis.com/maven2/\" }";
+            for (const file of files) {
+              if (!fs.existsSync(file)) continue;
+              const original = fs.readFileSync(file, "utf8");
+              let content = original.replace(/jcenter\(\)/g, "");
+              if (!content.includes("maven-central.storage-download.googleapis.com")) {
+                if (content.includes("mavenCentral()")) {
+                  content = content.replace(/mavenCentral\(\)/g, `${mirrorLine}\n        mavenCentral()`);
+                } else if (content.includes("google()")) {
+                  content = content.replace(/google\(\)/g, `google()\n        ${mirrorLine}\n        mavenCentral()`);
+                }
+              }
+              if (content !== original) {
+                fs.writeFileSync(file, content, "utf8");
+                console.log("Patched Maven repositories in", file);
+              }
+            }
+          '
+
           echo "sdk.dir=$ANDROID_HOME" > local.properties
           chmod +x gradlew
-          ./gradlew assembleRelease bundleRelease
+
+          # Build with bounded concurrency and automatic retry against transient Maven/network errors
+          GRADLE_OK=0
+          for attempt in 1 2 3; do
+            echo "Running Gradle build (attempt $attempt/3)..."
+            if ./gradlew assembleRelease bundleRelease --no-daemon --max-workers=2; then
+              GRADLE_OK=1
+              break
+            fi
+            echo "Gradle attempt $attempt failed; waiting 15s before retry..."
+            sleep 15
+          done
+          if [ "$GRADLE_OK" -ne 1 ]; then
+            echo "::error::Gradle build failed after 3 attempts."
+            exit 1
+          fi
 
           UNSIGNED_APK=$(find app/build/outputs/apk/release -name "*-unsigned.apk" | head -n 1)
           if [ -z "$UNSIGNED_APK" ]; then
