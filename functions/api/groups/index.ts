@@ -252,6 +252,7 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
           recurringTemplateId: e.recurring_template_id
             ? String(e.recurring_template_id)
             : undefined,
+          clientId: e.client_id ? String(e.client_id) : undefined,
         });
       }
 

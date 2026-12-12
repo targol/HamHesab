@@ -5,6 +5,54 @@ import {
   PagesFunction,
 } from '../../_types';
 
+const ALLOWED_SPLIT_METHODS = new Set([
+  'equal',
+  'exact',
+  'percentage',
+  'shares',
+  'itemized',
+]);
+
+function sanitizePayers(
+  rawPayers: unknown
+): Array<{ memberId: string; amount: number }> | null {
+  if (!Array.isArray(rawPayers) || rawPayers.length === 0) return null;
+  const cleaned: Array<{ memberId: string; amount: number }> = [];
+  for (const p of rawPayers) {
+    if (!p || typeof p !== 'object') continue;
+    const rec = p as Record<string, unknown>;
+    const memberId = typeof rec.memberId === 'string' ? rec.memberId.trim() : '';
+    const amount = Number(rec.amount);
+    if (!memberId || !Number.isFinite(amount) || amount <= 0) continue;
+    cleaned.push({ memberId, amount });
+  }
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+function serializeItemizedData(
+  raw: unknown
+): { ok: true; value: string | null } | { ok: false } {
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: null };
+  }
+  if (typeof raw !== 'object') {
+    return { ok: false };
+  }
+  const serialized = JSON.stringify(raw);
+  if (serialized.length > 65536) {
+    return { ok: false };
+  }
+  return { ok: true, value: serialized };
+}
+
+function sanitizeClientId(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 128) return null;
+  if (!/^[A-Za-z0-9._:-]+$/.test(trimmed)) return null;
+  return trimmed;
+}
+
 export const onRequestPost: PagesFunction<{ id: string }> = async ({
   request,
   env,
@@ -17,11 +65,10 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
     await ensureD1Schema(env.DB);
 
     const groupId = params.id;
-    const lockedResponse = await assertGroupNotArchived(env.DB, groupId);
-    if (lockedResponse) return lockedResponse;
     const body = (await request.json()) as {
       transaction?: {
         id: string;
+        clientId?: string;
         type: string;
         title: string;
         category: string;
@@ -39,6 +86,7 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
           percentage?: number;
           shares?: number;
         }>;
+        itemizedData?: unknown;
         note?: string;
         createdByMemberId: string;
         createdByUserId?: string;
@@ -86,6 +134,47 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
       }>;
     };
 
+    const safeClientId = body.transaction
+      ? sanitizeClientId(body.transaction.clientId)
+      : null;
+
+    // Idempotency check: if a transaction with the same (group_id, client_id) already exists,
+    // return it cleanly without inserting a duplicate record.
+    if (safeClientId) {
+      const existing = await env.DB.prepare(
+        `SELECT id FROM expenses WHERE group_id = ? AND client_id = ? LIMIT 1`
+      )
+        .bind(groupId, safeClientId)
+        .first<{ id?: string }>();
+      if (existing && existing.id) {
+        return jsonResponse({
+          ok: true,
+          deduplicated: true,
+          transactionId: String(existing.id),
+          clientId: safeClientId,
+        });
+      }
+    }
+
+    // Verify group exists before attempting write (gives clear 404 logical error to offline sync queue)
+    const groupRow = await env.DB.prepare(
+      `SELECT id FROM groups WHERE id = ? LIMIT 1`
+    )
+      .bind(groupId)
+      .first<{ id?: string }>();
+    if (!groupRow) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: 'این گروه دیگر وجود ندارد یا حذف شده است.',
+        },
+        404
+      );
+    }
+
+    const lockedResponse = await assertGroupNotArchived(env.DB, groupId);
+    if (lockedResponse) return lockedResponse;
+
     const statements = [];
 
     if (body.transaction) {
@@ -96,10 +185,30 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
           400
         );
       }
+      const safePayers = sanitizePayers(tx.payers);
+      if (!safePayers) {
+        return jsonResponse(
+          { ok: false, error: 'اطلاعات پرداخت‌کنندگان نامعتبر است.' },
+          400
+        );
+      }
+      const safeSplitMethod = ALLOWED_SPLIT_METHODS.has(String(tx.splitMethod))
+        ? String(tx.splitMethod)
+        : 'equal';
+      const serializedItems = serializeItemizedData(
+        safeSplitMethod === 'itemized' ? tx.itemizedData : null
+      );
+      if (!serializedItems.ok) {
+        return jsonResponse(
+          { ok: false, error: 'ساختار آیتم‌های فاکتور نامعتبر است.' },
+          400
+        );
+      }
+
       statements.push(
         env.DB.prepare(
-          `INSERT OR REPLACE INTO expenses (id, group_id, type, title, category, amount, currency, exchange_rate, base_amount, date, persian_month_key, payers_json, split_method, note, created_by_member_id, created_by_user_id, created_at, is_deleted, recurring_template_id)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`
+          `INSERT OR REPLACE INTO expenses (id, group_id, type, title, category, amount, currency, exchange_rate, base_amount, date, persian_month_key, payers_json, split_method, items_json, note, created_by_member_id, created_by_user_id, created_at, is_deleted, recurring_template_id, client_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`
         ).bind(
           tx.id,
           groupId,
@@ -112,13 +221,15 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
           tx.baseAmount,
           tx.date,
           tx.persianMonthKey || null,
-          JSON.stringify(tx.payers),
-          tx.splitMethod,
+          JSON.stringify(safePayers),
+          safeSplitMethod,
+          serializedItems.value,
           tx.note || null,
           tx.createdByMemberId,
           tx.createdByUserId || null,
           tx.createdAt,
-          tx.recurringTemplateId || null
+          tx.recurringTemplateId || null,
+          safeClientId
         )
       );
 
@@ -212,7 +323,11 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
     if (statements.length > 0) {
       await env.DB.batch(statements);
     }
-    return jsonResponse({ ok: true });
+    return jsonResponse({
+      ok: true,
+      transactionId: body.transaction?.id,
+      clientId: safeClientId || undefined,
+    });
   } catch (err) {
     return jsonResponse(
       {
@@ -260,6 +375,7 @@ export const onRequestPut: PagesFunction<{ id: string }> = async ({
           percentage?: number;
           shares?: number;
         }>;
+        itemizedData?: unknown;
         note?: string;
         updatedAt?: string;
         isDeleted?: boolean;
@@ -303,10 +419,30 @@ export const onRequestPut: PagesFunction<{ id: string }> = async ({
         400
       );
     }
+    const safePayers = sanitizePayers(tx.payers);
+    if (!safePayers) {
+      return jsonResponse(
+        { ok: false, error: 'اطلاعات پرداخت‌کنندگان نامعتبر است.' },
+        400
+      );
+    }
+    const safeSplitMethod = ALLOWED_SPLIT_METHODS.has(String(tx.splitMethod))
+      ? String(tx.splitMethod)
+      : 'equal';
+    const serializedItems = serializeItemizedData(
+      safeSplitMethod === 'itemized' ? tx.itemizedData : null
+    );
+    if (!serializedItems.ok) {
+      return jsonResponse(
+        { ok: false, error: 'ساختار آیتم‌های فاکتور نامعتبر است.' },
+        400
+      );
+    }
+
     const statements = [
       env.DB.prepare(
         `UPDATE expenses
-         SET type = ?, title = ?, category = ?, amount = ?, currency = ?, exchange_rate = ?, base_amount = ?, date = ?, persian_month_key = ?, payers_json = ?, split_method = ?, note = ?, updated_at = ?, is_deleted = ?, deleted_at = ?, deleted_by_member_id = ?
+         SET type = ?, title = ?, category = ?, amount = ?, currency = ?, exchange_rate = ?, base_amount = ?, date = ?, persian_month_key = ?, payers_json = ?, split_method = ?, items_json = ?, note = ?, updated_at = ?, is_deleted = ?, deleted_at = ?, deleted_by_member_id = ?
          WHERE id = ? AND group_id = ?`
       ).bind(
         tx.type,
@@ -318,8 +454,9 @@ export const onRequestPut: PagesFunction<{ id: string }> = async ({
         tx.baseAmount,
         tx.date,
         tx.persianMonthKey || null,
-        JSON.stringify(tx.payers),
-        tx.splitMethod,
+        JSON.stringify(safePayers),
+        safeSplitMethod,
+        serializedItems.value,
         tx.note || null,
         tx.updatedAt || new Date().toISOString(),
         tx.isDeleted ? 1 : 0,

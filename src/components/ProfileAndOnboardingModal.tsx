@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
+  BellOff,
   Calendar,
   Check,
   Copy,
@@ -27,6 +28,7 @@ import {
   formatPersianDate,
   generateDiscriminatorTag,
   generateUUID,
+  toPersianDigits,
 } from '../utils/formatters';
 import { notificationService } from '../services/notificationService';
 import { storageService } from '../services/storageService';
@@ -52,6 +54,67 @@ type ModalTab = 'profile' | 'sync';
 type OnboardingTab = 'create' | 'login';
 type LoginMethod = 'password' | 'code';
 
+const LINK_CODE_STORAGE_PREFIX = 'hamhesab_device_link_code_';
+
+function readStoredLinkCode(
+  userId: string
+): { code: string; expiresAt: string } | null {
+  if (!userId) return null;
+  try {
+    const raw = sessionStorage.getItem(`${LINK_CODE_STORAGE_PREFIX}${userId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { code?: unknown; expiresAt?: unknown };
+    if (
+      typeof parsed?.code !== 'string' ||
+      typeof parsed?.expiresAt !== 'string'
+    ) {
+      return null;
+    }
+    const expMs = Date.parse(parsed.expiresAt);
+    if (!Number.isFinite(expMs) || expMs <= Date.now()) {
+      sessionStorage.removeItem(`${LINK_CODE_STORAGE_PREFIX}${userId}`);
+      return null;
+    }
+    return { code: parsed.code, expiresAt: parsed.expiresAt };
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredLinkCode(
+  userId: string,
+  code: string,
+  expiresAt: string
+): void {
+  if (!userId) return;
+  try {
+    sessionStorage.setItem(
+      `${LINK_CODE_STORAGE_PREFIX}${userId}`,
+      JSON.stringify({ code, expiresAt })
+    );
+  } catch {
+    // ignore storage quota/privacy restrictions
+  }
+}
+
+function clearStoredLinkCode(userId: string): void {
+  if (!userId) return;
+  try {
+    sessionStorage.removeItem(`${LINK_CODE_STORAGE_PREFIX}${userId}`);
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
+function formatCountdownPersian(totalSeconds: number): string {
+  const safe = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return toPersianDigits(
+    `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`
+  );
+}
+
 export const ProfileAndOnboardingModal: React.FC<
   ProfileAndOnboardingModalProps
 > = ({
@@ -73,7 +136,6 @@ export const ProfileAndOnboardingModal: React.FC<
   const [previewTag, setPreviewTag] = useState('');
   const [previewId, setPreviewId] = useState('');
   const [browserNotifEnabled, setBrowserNotifEnabled] = useState(false);
-  const [browserPermStatus, setBrowserPermStatus] = useState('');
 
   // Cross-device login (incoming) state
   const [loginIdentifierInput, setLoginIdentifierInput] = useState('');
@@ -83,9 +145,10 @@ export const ProfileAndOnboardingModal: React.FC<
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState('');
 
-  // Outgoing device link code state
+  // Outgoing device link code state (persisted in sessionStorage until user dismisses or it expires)
   const [generatedCode, setGeneratedCode] = useState('');
   const [generatedExpiresAt, setGeneratedExpiresAt] = useState('');
+  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
   const [generatingCode, setGeneratingCode] = useState(false);
   const [linkCodeError, setLinkCodeError] = useState('');
   const [copiedType, setCopiedType] = useState<'code' | 'link' | null>(null);
@@ -103,8 +166,25 @@ export const ProfileAndOnboardingModal: React.FC<
   const [showSwitchLogin, setShowSwitchLogin] = useState(false);
   const [confirmSignOut, setConfirmSignOut] = useState(false);
 
+  // Guard initialization per open session + userId so background polling / window focus /
+  // profile updates NEVER reset the active tab or wipe the generated transfer code.
+  const initializedSessionRef = useRef<string | null>(null);
+  const currentUserId = currentUser?.userId || '';
+
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      initializedSessionRef.current = null;
+      return;
+    }
+
+    const sessionKey = `${isInitialOnboarding ? 'onboarding' : 'edit'}|${
+      currentUserId || 'none'
+    }`;
+    if (initializedSessionRef.current === sessionKey) {
+      return;
+    }
+    initializedSessionRef.current = sessionKey;
+
     setModalTab('profile');
     setOnboardingTab('create');
     setLoginMethod('code');
@@ -113,8 +193,6 @@ export const ProfileAndOnboardingModal: React.FC<
     setShowLoginPassword(false);
     setLinkCodeInput('');
     setLoginError('');
-    setGeneratedCode('');
-    setGeneratedExpiresAt('');
     setLinkCodeError('');
     setCopiedType(null);
     setCredPassword('');
@@ -124,7 +202,6 @@ export const ProfileAndOnboardingModal: React.FC<
     setCredSaved(false);
     setShowSwitchLogin(false);
     setConfirmSignOut(false);
-    setBrowserPermStatus('');
 
     if (!isInitialOnboarding && currentUser) {
       setDisplayName(currentUser.displayName);
@@ -133,6 +210,16 @@ export const ProfileAndOnboardingModal: React.FC<
       setPreviewId(currentUser.userId);
       setBrowserNotifEnabled(Boolean(currentUser.browserNotificationsEnabled));
       setCredIdentifier(currentUser.loginIdentifier || '');
+
+      // Restore any still-valid device transfer code from sessionStorage
+      const stored = readStoredLinkCode(currentUser.userId);
+      if (stored) {
+        setGeneratedCode(stored.code);
+        setGeneratedExpiresAt(stored.expiresAt);
+      } else {
+        setGeneratedCode('');
+        setGeneratedExpiresAt('');
+      }
     } else {
       setDisplayName('');
       setAvatarColor(AVATAR_COLORS[0].hex);
@@ -140,8 +227,41 @@ export const ProfileAndOnboardingModal: React.FC<
       setPreviewId(generateUUID());
       setBrowserNotifEnabled(false);
       setCredIdentifier('');
+      setGeneratedCode('');
+      setGeneratedExpiresAt('');
     }
-  }, [isOpen, isInitialOnboarding, currentUser]);
+  }, [isOpen, isInitialOnboarding, currentUserId, currentUser]);
+
+  // Live expiration countdown for the active transfer code; clears automatically only when expired
+  useEffect(() => {
+    if (!generatedCode || !generatedExpiresAt) {
+      setRemainingSeconds(null);
+      return;
+    }
+
+    const updateRemaining = () => {
+      const expMs = Date.parse(generatedExpiresAt);
+      if (!Number.isFinite(expMs)) {
+        setRemainingSeconds(null);
+        return;
+      }
+      const diffSec = Math.ceil((expMs - Date.now()) / 1000);
+      if (diffSec <= 0) {
+        setGeneratedCode('');
+        setGeneratedExpiresAt('');
+        setRemainingSeconds(null);
+        if (currentUserId) {
+          clearStoredLinkCode(currentUserId);
+        }
+      } else {
+        setRemainingSeconds(diffSec);
+      }
+    };
+
+    updateRemaining();
+    const timer = window.setInterval(updateRemaining, 1000);
+    return () => window.clearInterval(timer);
+  }, [generatedCode, generatedExpiresAt, currentUserId]);
 
   if (!isOpen) return null;
 
@@ -163,12 +283,25 @@ export const ProfileAndOnboardingModal: React.FC<
     setGeneratingCode(false);
 
     if (res.ok && res.mode === 'd1' && res.data?.code) {
+      const expiresAt =
+        res.data.expiresAt || new Date(Date.now() + 10 * 60 * 1000).toISOString();
       setGeneratedCode(res.data.code);
-      setGeneratedExpiresAt(res.data.expiresAt);
+      setGeneratedExpiresAt(expiresAt);
+      saveStoredLinkCode(currentUser.userId, res.data.code, expiresAt);
     } else if (res.mode === 'local') {
       setLinkCodeError('برای همگام‌سازی بین دستگاه‌ها اتصال به سرور لازم است.');
     } else {
       setLinkCodeError(res.error || 'خطا در ساخت کد اتصال.');
+    }
+  };
+
+  const handleDismissLinkCode = () => {
+    setGeneratedCode('');
+    setGeneratedExpiresAt('');
+    setRemainingSeconds(null);
+    setCopiedType(null);
+    if (currentUserId) {
+      clearStoredLinkCode(currentUserId);
     }
   };
 
@@ -316,13 +449,22 @@ export const ProfileAndOnboardingModal: React.FC<
   };
 
   const handleToggleBrowserNotifications = async () => {
-    if (!browserNotifEnabled) {
-      const perm = await notificationService.requestBrowserPermission();
-      setBrowserNotifEnabled(true);
-      setBrowserPermStatus(perm === 'granted' ? 'فعال شد' : 'اعلان درون‌برنامه فعال شد');
-    } else {
-      setBrowserNotifEnabled(false);
-      setBrowserPermStatus('');
+    const nextEnabled = !browserNotifEnabled;
+    if (nextEnabled) {
+      await notificationService.requestBrowserPermission();
+    }
+    setBrowserNotifEnabled(nextEnabled);
+
+    if (!isInitialOnboarding && currentUser) {
+      onSaveProfile(
+        {
+          ...currentUser,
+          displayName: displayName.trim() || currentUser.displayName,
+          avatarColor,
+          browserNotificationsEnabled: nextEnabled,
+        },
+        false
+      );
     }
   };
 
@@ -632,11 +774,24 @@ export const ProfileAndOnboardingModal: React.FC<
                         >
                           <Share2 className="w-4 h-4" />
                         </button>
+                        <button
+                          type="button"
+                          onClick={handleDismissLinkCode}
+                          className="w-8 h-8 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-stone-100 dark:hover:bg-slate-800 flex items-center justify-center cursor-pointer"
+                          title="بستن کد"
+                          aria-label="بستن کد"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
                       </div>
                     </div>
                     {generatedExpiresAt && (
-                      <div className="text-[11px] text-slate-400 text-center">
-                        یک‌بارمصرف · اعتبار ۱۰ دقیقه
+                      <div className="text-[11px] text-slate-400 text-center tabular-nums">
+                        {remainingSeconds !== null
+                          ? `یک‌بارمصرف · ${formatCountdownPersian(
+                              remainingSeconds
+                            )} باقی‌مانده`
+                          : 'یک‌بارمصرف · اعتبار ۱۰ دقیقه'}
                       </div>
                     )}
                   </div>
@@ -770,7 +925,10 @@ export const ProfileAndOnboardingModal: React.FC<
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={onSignOut}
+                        onClick={() => {
+                          handleDismissLinkCode();
+                          onSignOut();
+                        }}
                         className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-semibold cursor-pointer"
                       >
                         تایید خروج
@@ -906,63 +1064,51 @@ export const ProfileAndOnboardingModal: React.FC<
                 </div>
               </div>
 
-              {/* Theme & Notifications */}
-              <div className="p-3 rounded-xl bg-stone-50 dark:bg-slate-800/50 border border-stone-200 dark:border-slate-700 space-y-2.5 min-w-0">
+              {/* Compact Inline Theme & Notifications Controls */}
+              <div
+                className={`grid ${
+                  onToggleTheme ? 'grid-cols-2' : 'grid-cols-1'
+                } gap-2`}
+              >
                 {onToggleTheme && (
-                  <div className="flex items-center justify-between gap-3 min-w-0">
-                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                      پوسته
-                    </div>
-                    <button
-                      type="button"
-                      onClick={onToggleTheme}
-                      className="min-h-[34px] px-3 py-1 rounded-lg bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-700 text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      {isDark ? (
-                        <>
-                          <Sun className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                          <span>تیره</span>
-                        </>
-                      ) : (
-                        <>
-                          <Moon className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                          <span>روشن</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                )}
-
-                <div
-                  className={`${
-                    onToggleTheme
-                      ? 'pt-2.5 border-t border-stone-200/70 dark:border-slate-700/70 '
-                      : ''
-                  }flex items-center justify-between gap-3 min-w-0`}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Bell className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-                    <div className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                      اعلان
-                    </div>
-                  </div>
                   <button
                     type="button"
-                    onClick={handleToggleBrowserNotifications}
-                    className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      browserNotifEnabled
-                        ? 'bg-teal-600 text-white'
-                        : 'bg-stone-200 dark:bg-slate-700 text-slate-700 dark:text-slate-300'
+                    onClick={onToggleTheme}
+                    aria-label="تغییر پوسته"
+                    aria-pressed={isDark}
+                    className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                      isDark
+                        ? 'bg-slate-800 border-slate-700 text-amber-300'
+                        : 'bg-stone-50 border-stone-200 text-slate-700 hover:bg-stone-100'
                     }`}
                   >
-                    {browserNotifEnabled ? 'فعال' : 'خاموش'}
+                    {isDark ? (
+                      <Sun className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <Moon className="w-4 h-4 shrink-0" />
+                    )}
+                    <span>{isDark ? 'پوسته تیره' : 'پوسته روشن'}</span>
                   </button>
-                </div>
-                {browserPermStatus && (
-                  <p className="text-[11px] text-teal-700 dark:text-teal-400">
-                    {browserPermStatus}
-                  </p>
                 )}
+
+                <button
+                  type="button"
+                  onClick={handleToggleBrowserNotifications}
+                  aria-label="اعلان‌ها"
+                  aria-pressed={browserNotifEnabled}
+                  className={`min-h-[42px] px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                    browserNotifEnabled
+                      ? 'bg-teal-50 dark:bg-teal-950/40 border-teal-500/70 text-teal-700 dark:text-teal-300'
+                      : 'bg-stone-50 dark:bg-slate-800/60 border-stone-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {browserNotifEnabled ? (
+                    <Bell className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <BellOff className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{browserNotifEnabled ? 'اعلان فعال' : 'اعلان خاموش'}</span>
+                </button>
               </div>
 
               <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-stone-200 dark:border-slate-800">

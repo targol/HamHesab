@@ -125,6 +125,23 @@ export interface Transaction {
   deletedAt?: string;
   deletedByMemberId?: string;
   recurringTemplateId?: string;
+  clientId?: string; // Client-generated UUID for offline sync idempotency
+  syncStatus?: 'pending' | 'error'; // Client-only optimistic sync indicator
+  syncError?: string; // Client-only error details when logical sync fails
+}
+
+export interface OfflineQueueItem {
+  clientId: string;
+  userId: string;
+  groupId: string;
+  groupName: string;
+  transaction: Transaction;
+  log?: ActivityLogItem;
+  notifications?: AppNotification[];
+  queuedAt: string;
+  status: 'pending' | 'error';
+  errorMessage?: string;
+  httpStatus?: number;
 }
 
 export interface RecurringExpenseTemplate {

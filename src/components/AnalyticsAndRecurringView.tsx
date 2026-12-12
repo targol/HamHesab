@@ -1,16 +1,13 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowDownRight,
-  ArrowLeftRight,
   ArrowUpRight,
   BarChart3,
   ChevronDown,
   ChevronUp,
   Minus,
   PieChart as PieChartIcon,
-  Receipt,
   TrendingUp,
-  Users,
 } from 'lucide-react';
 import {
   Bar,
@@ -34,7 +31,6 @@ import {
   dateToPersianMonthKey,
   formatCurrency,
   formatMemberDisplayName,
-  formatPersianNumericDate,
   getCategoryMeta,
   getGroupCategories,
   toPersianDigits,
@@ -206,15 +202,6 @@ export const AnalyticsAndRecurringView: React.FC<
     });
   }, [isGroupAdmin, group.members, periodTransactions, totalGroupExpenseBase]);
 
-  // Admin: Filtered transactions for the inspected member (or all members)
-  const adminVisibleTransactions = useMemo(() => {
-    if (!isGroupAdmin) return [];
-    if (effectiveMemberFilter === 'all') return periodTransactions;
-    return periodTransactions.filter(
-      (tx) => getMemberBaseAmountsInTx(tx, effectiveMemberFilter).isInvolved
-    );
-  }, [isGroupAdmin, periodTransactions, effectiveMemberFilter]);
-
   const inspectedMemberObj =
     effectiveMemberFilter !== 'all'
       ? group.members.find((m) => m.id === effectiveMemberFilter)
@@ -344,16 +331,108 @@ export const AnalyticsAndRecurringView: React.FC<
     [annualTrendData]
   );
 
-  const momComparison = useMemo(
-    () =>
-      calculateMonthOverMonthComparison(
+  const momComparison = useMemo(() => {
+    if (effectiveMemberFilter === 'all') {
+      return calculateMonthOverMonthComparison(
         group,
         transactions,
         compareMonthA,
         compareMonthB
-      ),
-    [group, transactions, compareMonthA, compareMonthB]
-  );
+      );
+    }
+
+    const activeExpenses = transactions.filter(
+      (t) => t.groupId === group.id && !t.isDeleted && t.type === 'expense'
+    );
+    const monthATxs = activeExpenses.filter(
+      (t) => getTransactionMonthKey(t) === compareMonthA
+    );
+    const monthBTxs = activeExpenses.filter(
+      (t) => getTransactionMonthKey(t) === compareMonthB
+    );
+
+    const mapA = new Map<string, number>();
+    const mapB = new Map<string, number>();
+    let sumA = 0;
+    let sumB = 0;
+
+    for (const tx of monthATxs) {
+      const { shareBase } = getMemberBaseAmountsInTx(tx, effectiveMemberFilter);
+      if (shareBase <= 0) continue;
+      sumA += shareBase;
+      const meta = getCategoryMeta(tx.category, group);
+      mapA.set(meta.id, (mapA.get(meta.id) || 0) + shareBase);
+    }
+    for (const tx of monthBTxs) {
+      const { shareBase } = getMemberBaseAmountsInTx(tx, effectiveMemberFilter);
+      if (shareBase <= 0) continue;
+      sumB += shareBase;
+      const meta = getCategoryMeta(tx.category, group);
+      mapB.set(meta.id, (mapB.get(meta.id) || 0) + shareBase);
+    }
+
+    const monthATotal = Math.round(sumA);
+    const monthBTotal = Math.round(sumB);
+    const diffTotal = monthATotal - monthBTotal;
+    const percentChangeTotal =
+      monthBTotal > 0
+        ? Math.round(((monthATotal - monthBTotal) / monthBTotal) * 100)
+        : monthATotal > 0
+        ? null
+        : 0;
+
+    const seenIds = new Set<string>([
+      ...groupCategories.map((c) => c.id),
+      ...Array.from(mapA.keys()),
+      ...Array.from(mapB.keys()),
+    ]);
+
+    const categoryChanges = [];
+    for (const catId of seenIds) {
+      const aAmt = Math.round(mapA.get(catId) || 0);
+      const bAmt = Math.round(mapB.get(catId) || 0);
+      if (aAmt === 0 && bAmt === 0) continue;
+
+      const meta = getCategoryMeta(catId, group);
+      const diff = aAmt - bAmt;
+      const pct =
+        bAmt > 0
+          ? Math.round(((aAmt - bAmt) / bAmt) * 100)
+          : aAmt > 0
+          ? null
+          : 0;
+
+      categoryChanges.push({
+        categoryId: catId,
+        nameFa: meta.nameFa,
+        colorHex: meta.colorHex,
+        iconName: meta.iconName || '📦',
+        monthAAmount: aAmt,
+        monthBAmount: bAmt,
+        diffAmount: diff,
+        percentChange: pct,
+      });
+    }
+
+    categoryChanges.sort(
+      (x, y) => Math.abs(y.diffAmount) - Math.abs(x.diffAmount)
+    );
+
+    return {
+      monthATotal,
+      monthBTotal,
+      diffTotal,
+      percentChangeTotal,
+      categoryChanges,
+    };
+  }, [
+    effectiveMemberFilter,
+    group,
+    groupCategories,
+    transactions,
+    compareMonthA,
+    compareMonthB,
+  ]);
 
   const activeMemberObj = group.members.find(
     (m) => m.id === group.activeMemberId
@@ -362,6 +441,16 @@ export const AnalyticsAndRecurringView: React.FC<
     activeMemberObj,
     group.members
   );
+
+  const displayedPrimaryAmount =
+    effectiveMemberFilter !== 'all' && inspectedMemberSummary
+      ? inspectedMemberSummary.totalPaidBase
+      : totalGroupExpenseBase;
+
+  const displayedPrimaryLabel =
+    effectiveMemberFilter !== 'all'
+      ? `پرداختی ${inspectedMemberName}`
+      : 'کل هزینه';
 
   const displayedShareAmount =
     effectiveMemberFilter !== 'all' && inspectedMemberSummary
@@ -372,11 +461,6 @@ export const AnalyticsAndRecurringView: React.FC<
     effectiveMemberFilter !== 'all'
       ? `سهم ${inspectedMemberName}`
       : `سهم من (${activeMemberName})`;
-
-  const displayedShareRatioLabel =
-    effectiveMemberFilter !== 'all'
-      ? `نسبت سهم ${inspectedMemberName}`
-      : 'نسبت سهم من از کل';
 
   return (
     <div className="space-y-5 w-full min-w-0">
@@ -463,10 +547,10 @@ export const AnalyticsAndRecurringView: React.FC<
         <div className="grid grid-cols-3 gap-2 sm:gap-3 pt-2 border-t border-stone-100 dark:border-slate-800">
           <div className="p-3 rounded-xl bg-stone-50 dark:bg-slate-800/50 min-w-0">
             <div className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
-              کل هزینه
+              {displayedPrimaryLabel}
             </div>
             <div className="text-xs sm:text-lg font-extrabold text-slate-900 dark:text-slate-100 tabular-nums mt-1 truncate">
-              {formatCurrency(totalGroupExpenseBase, group.baseCurrency)}
+              {formatCurrency(displayedPrimaryAmount, group.baseCurrency)}
             </div>
           </div>
 
@@ -496,191 +580,7 @@ export const AnalyticsAndRecurringView: React.FC<
         </div>
       </div>
 
-      {/* 2. Admin-Only Members Breakdown & Transactions List */}
-      {isGroupAdmin && (
-        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 space-y-3.5 w-full min-w-0 overflow-hidden">
-          <div className="flex items-center justify-between gap-2 border-b border-stone-100 dark:border-slate-800 pb-3 min-w-0">
-            <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2 min-w-0">
-              <Users className="w-4 h-4 text-teal-600 dark:text-teal-400 shrink-0" />
-              <span className="truncate">
-                {effectiveMemberFilter === 'all'
-                  ? 'اعضا'
-                  : inspectedMemberName}
-              </span>
-            </h3>
-            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-              {toPersianDigits(adminVisibleTransactions.length)} تراکنش
-            </span>
-          </div>
-
-          {/* Per-Member Summary Cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-            {adminMemberSummaries.map((item) => {
-              const isSelected = effectiveMemberFilter === item.member.id;
-              return (
-                <button
-                  key={item.member.id}
-                  type="button"
-                  onClick={() =>
-                    setSelectedAdminMemberId(
-                      isSelected ? 'all' : item.member.id
-                    )
-                  }
-                  className={`p-3 rounded-xl border text-right transition-all min-w-0 cursor-pointer ${
-                    isSelected
-                      ? 'border-teal-600 bg-teal-50/60 dark:bg-teal-950/30 dark:border-teal-500'
-                      : 'border-stone-200 dark:border-slate-800 bg-stone-50/70 dark:bg-slate-800/40 hover:border-teal-400'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2 min-w-0">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <UserAvatar
-                        name={item.member.name}
-                        avatarValue={item.member.avatarColor}
-                        size="sm"
-                      />
-                      <span className="font-bold text-sm text-slate-900 dark:text-slate-100 truncate">
-                        {item.displayName}
-                      </span>
-                    </div>
-                    <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                      {toPersianDigits(item.txCount)} تراکنش ·{' '}
-                      {toPersianDigits(item.sharePercent)}٪
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2 mt-2.5 pt-2 border-t border-stone-200/70 dark:border-slate-700/60 text-[11px] tabular-nums">
-                    <div className="min-w-0">
-                      <span className="text-slate-500 dark:text-slate-400 block">
-                        پرداختی:
-                      </span>
-                      <span className="font-bold text-slate-800 dark:text-slate-200 truncate block">
-                        {formatCurrency(item.totalPaidBase, group.baseCurrency)}
-                      </span>
-                    </div>
-                    <div className="min-w-0">
-                      <span className="text-slate-500 dark:text-slate-400 block">
-                        سهم هزینه:
-                      </span>
-                      <span className="font-bold text-teal-700 dark:text-teal-400 truncate block">
-                        {formatCurrency(
-                          item.totalShareBase,
-                          group.baseCurrency
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Admin Transactions Feed for Selected Member or Whole Group */}
-          <div className="pt-2 border-t border-stone-100 dark:border-slate-800 space-y-2">
-            <div className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-300">
-              <span>
-                {effectiveMemberFilter === 'all'
-                  ? 'فهرست تراکنش‌های گروه در این دوره'
-                  : `تراکنش‌های مرتبط با ${inspectedMemberName}`}
-              </span>
-              {effectiveMemberFilter !== 'all' && (
-                <button
-                  type="button"
-                  onClick={() => setSelectedAdminMemberId('all')}
-                  className="text-teal-700 dark:text-teal-400 hover:underline font-semibold cursor-pointer"
-                >
-                  نمایش همه اعضا
-                </button>
-              )}
-            </div>
-
-            {adminVisibleTransactions.length === 0 ? (
-              <div className="py-6 text-center text-xs text-slate-500 dark:text-slate-400 bg-stone-50/70 dark:bg-slate-800/40 rounded-xl">
-                در این دوره تراکنشی ثبت نشده است.
-              </div>
-            ) : (
-              <div className="divide-y divide-stone-100 dark:divide-slate-800 max-h-96 overflow-y-auto">
-                {adminVisibleTransactions.map((tx) => {
-                  const cat = getCategoryMeta(tx.category, group);
-                  const payerNames = tx.payers
-                    .map((p) => {
-                      const m = group.members.find((x) => x.id === p.memberId);
-                      return formatMemberDisplayName(m, group.members);
-                    })
-                    .join(' + ');
-
-                  const memberInfo =
-                    effectiveMemberFilter !== 'all'
-                      ? getMemberBaseAmountsInTx(tx, effectiveMemberFilter)
-                      : null;
-
-                  return (
-                    <div
-                      key={tx.id}
-                      className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 min-w-0"
-                    >
-                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                        <div
-                          className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
-                            tx.type === 'transfer'
-                              ? 'bg-blue-50 dark:bg-blue-950/50 text-blue-700 dark:text-blue-400'
-                              : 'bg-teal-50 dark:bg-teal-950/50 text-teal-700 dark:text-teal-400'
-                          }`}
-                        >
-                          {tx.type === 'transfer' ? (
-                            <ArrowLeftRight className="w-4 h-4" />
-                          ) : (
-                            <Receipt className="w-4 h-4" />
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex items-center justify-between gap-2 min-w-0">
-                            <span className="font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100 truncate">
-                              {tx.title}
-                            </span>
-                            <span className="text-[11px] text-slate-400 tabular-nums shrink-0">
-                              {formatPersianNumericDate(tx.date)}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                            <span>
-                              {cat.iconName} {cat.nameFa}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span>پرداخت: {payerNames}</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex sm:flex-col items-center sm:items-end justify-between gap-1 shrink-0 pt-1 sm:pt-0">
-                        <span className="text-xs sm:text-sm font-extrabold text-slate-900 dark:text-slate-100 tabular-nums">
-                          {formatCurrency(tx.amount, tx.currency)}
-                        </span>
-                        {memberInfo && tx.type === 'expense' && (
-                          <span className="text-[11px] text-teal-700 dark:text-teal-400 font-semibold tabular-nums">
-                            {memberInfo.shareBase > 0
-                              ? `سهم ${inspectedMemberName}: ${formatCurrency(
-                                  memberInfo.shareBase,
-                                  group.baseCurrency
-                                )}`
-                              : memberInfo.paidBase > 0
-                              ? `پرداخت‌کننده (${formatCurrency(
-                                  memberInfo.paidBase,
-                                  group.baseCurrency
-                                )})`
-                              : ''}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* 3. Category Breakdown (Donut Chart + List) */}
+      {/* 2. Category Breakdown (Donut Chart + List) */}
       <div className="bg-white dark:bg-slate-900 rounded-2xl border border-stone-200 dark:border-slate-800 p-4 space-y-3.5 w-full min-w-0 overflow-hidden">
         <div className="border-b border-stone-100 dark:border-slate-800 pb-3">
           <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2">

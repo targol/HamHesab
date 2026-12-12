@@ -1,23 +1,27 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   Archive,
   ArrowLeftRight,
   ArrowRight,
   Bell,
   ChevronDown,
   ChevronLeft,
+  CloudUpload,
   Edit3,
   KeyRound,
   Lock,
   PieChart,
   Plus,
   Receipt,
+  RefreshCw,
   Scale,
   Search,
   Settings,
   Trash2,
   Unlock,
   Users,
+  WifiOff,
 } from 'lucide-react';
 import {
   ActivityActionType,
@@ -29,12 +33,17 @@ import {
   Group,
   KnownContact,
   Member,
+  OfflineQueueItem,
   SuggestedSettlement,
   Transaction,
   TransactionType,
   UserProfile,
 } from './types';
 import { storageService } from './services/storageService';
+import {
+  generateClientId,
+  offlineQueueService,
+} from './services/offlineQueueService';
 import { notificationService } from './services/notificationService';
 import {
   dateToPersianMonthKey,
@@ -65,6 +74,7 @@ import { MembersAndSettingsView } from './components/MembersAndSettingsView';
 import { ProfileAndOnboardingModal } from './components/ProfileAndOnboardingModal';
 import { JoinGroupByInviteModal } from './components/JoinGroupByInviteModal';
 import { NotificationCenterPopover } from './components/NotificationCenterPopover';
+import { OfflineSyncQueueModal } from './components/OfflineSyncQueueModal';
 import { UserAvatar } from './components/UserAvatar';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { pingActiveDeviceOnce } from './utils/analyticsPing';
@@ -133,6 +143,14 @@ export default function App() {
   const [urlGroupToken, setUrlGroupToken] = useState<string>('');
   const [isNotifPopoverOpen, setIsNotifPopoverOpen] = useState(false);
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
+  const [isOfflineQueueModalOpen, setIsOfflineQueueModalOpen] = useState(false);
+
+  // Offline status & sync queue state
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [offlineQueue, setOfflineQueue] = useState<OfflineQueueItem[]>([]);
+  const [isSyncingQueue, setIsSyncingQueue] = useState<boolean>(false);
 
   // Filters state
   const [searchQuery, setSearchQuery] = useState('');
@@ -241,33 +259,166 @@ export default function App() {
     return db.users[0];
   }, [db]);
 
-  // Auto-polling from Cloudflare D1 every 20 seconds and on window focus
-  const refreshFromCloud = useCallback(async () => {
-    if (!currentUser) return;
-    if (!storageService.isCloudflareD1Connected()) return;
-    const updated = await storageService.loadDatabase();
-    setDb((prev) =>
-      prev
-        ? { ...updated, selectedGroupId: prev.selectedGroupId }
-        : updated
-    );
-  }, [currentUser]);
+  const currentUserId = currentUser?.userId || '';
 
+  // Subscribe to online/offline connectivity events
   useEffect(() => {
-    if (!currentUser) return;
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  // Keep reactive offline queue state synced for current user
+  useEffect(() => {
+    const refreshQueueState = () => {
+      setOfflineQueue(offlineQueueService.getUserQueue(currentUserId));
+      setIsSyncingQueue(offlineQueueService.isSyncing());
+    };
+    refreshQueueState();
+    return offlineQueueService.subscribe(refreshQueueState);
+  }, [currentUserId]);
+
+  // Auto-polling from Cloudflare D1 every 20 seconds and on reconnect/focus
+  const refreshFromCloud = useCallback(
+    async (force = false) => {
+      if (!currentUserId) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      if (!force && storageService.isLocalPreviewOnly()) return;
+      const updated = await storageService.loadDatabase();
+      setDb((prev) =>
+        prev ? { ...updated, selectedGroupId: prev.selectedGroupId } : updated
+      );
+    },
+    [currentUserId]
+  );
+
+  // Sequential FIFO sync of queued offline transactions with idempotency (client_id)
+  const syncOfflineQueue = useCallback(
+    async (opts?: { includeErrored?: boolean; silent?: boolean }) => {
+      if (!currentUserId) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        if (!opts?.silent) {
+          showToast('اتصال اینترنت برقرار نیست.', true);
+        }
+        return;
+      }
+
+      const summary = await offlineQueueService.flushQueue(
+        currentUserId,
+        async (item) => {
+          const {
+            syncStatus: _syncStatus,
+            syncError: _syncError,
+            ...cleanTx
+          } = item.transaction;
+          void _syncStatus;
+          void _syncError;
+
+          const res = await storageService.createExpenseInCloud(item.groupId, {
+            transaction: {
+              ...cleanTx,
+              clientId: item.clientId,
+            },
+            log: item.log,
+            notifications: item.notifications,
+          });
+          return {
+            ok: res.ok,
+            isNetworkError: res.isNetworkError,
+            status: res.status,
+            error: res.error,
+          };
+        },
+        { includeErrored: opts?.includeErrored }
+      );
+
+      if (summary.skippedConcurrent) return;
+
+      if (summary.syncedCount > 0) {
+        await refreshFromCloud(true);
+        showToast(
+          summary.syncedCount === 1
+            ? '۱ تراکنش آفلاین همگام‌سازی شد.'
+            : `${summary.syncedCount} تراکنش آفلاین همگام‌سازی شد.`
+        );
+      } else if (summary.failedCount > 0) {
+        // Reconcile error status onto local db transactions immediately
+        setDb((prev) =>
+          prev
+            ? {
+                ...prev,
+                transactions: offlineQueueService.reconcileWithTransactions(
+                  currentUserId,
+                  prev.transactions,
+                  { pruneConfirmed: false }
+                ),
+              }
+            : prev
+        );
+        showToast(
+          summary.firstErrorMessage ||
+            'برخی تراکنش‌های آفلاین با خطای سرور مواجه شدند.',
+          true
+        );
+      } else if (!opts?.silent && summary.stoppedOnNetworkError) {
+        showToast('ارتباط با سرور برقرار نشد؛ دوباره تلاش کنید.', true);
+      }
+    },
+    [currentUserId, refreshFromCloud]
+  );
+
+  // Auto-sync on mount/login, reconnect (online), tab visibility return, and window focus
+  useEffect(() => {
+    if (!currentUserId) return;
+
+    // Trigger sync on mount if online and pending items exist
+    if (typeof navigator === 'undefined' || navigator.onLine) {
+      const pending = offlineQueueService
+        .getUserQueue(currentUserId)
+        .filter((i) => i.status === 'pending');
+      if (pending.length > 0) {
+        syncOfflineQueue({ silent: true });
+      }
+    }
+
     const interval = setInterval(() => {
       refreshFromCloud();
     }, 20000);
 
-    const handleFocus = () => {
-      refreshFromCloud();
+    const handleOnlineReconnect = () => {
+      syncOfflineQueue({ silent: true }).then(() => {
+        refreshFromCloud(true);
+      });
     };
-    window.addEventListener('focus', handleFocus);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const pending = offlineQueueService
+        .getUserQueue(currentUserId)
+        .filter((i) => i.status === 'pending');
+      if (pending.length > 0) {
+        syncOfflineQueue({ silent: true });
+      } else {
+        refreshFromCloud();
+      }
+    };
+
+    window.addEventListener('online', handleOnlineReconnect);
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
     return () => {
       clearInterval(interval);
-      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('online', handleOnlineReconnect);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
     };
-  }, [currentUser, refreshFromCloud]);
+  }, [currentUserId, refreshFromCloud, syncOfflineQueue]);
 
   // Strict Group Isolation: User ONLY sees groups where their userId is linked as a member or creator
   const allUserGroups: Group[] = useMemo(() => {
@@ -878,7 +1029,7 @@ export default function App() {
     }
   };
 
-  // Save (Create or Edit) Transaction
+  // Save (Create or Edit) Transaction (supports Offline Write Queue + Idempotency)
   const handleSaveTransaction = async (
     txData: Omit<Transaction, 'id' | 'createdAt' | 'createdByMemberId'>,
     existingId?: string
@@ -896,10 +1047,27 @@ export default function App() {
         return;
       }
 
+      const queuedExisting = offlineQueueService.findItem(
+        currentUser.userId,
+        oldTx.clientId || oldTx.id
+      );
+
+      if (!queuedExisting && typeof navigator !== 'undefined' && navigator.onLine === false) {
+        showToast('برای ویرایش تراکنش‌های ثبت‌شده به اینترنت نیاز است.', true);
+        return;
+      }
+
       const updatedTx: Transaction = {
         ...oldTx,
         ...txData,
         updatedAt: new Date().toISOString(),
+        ...(queuedExisting
+          ? {
+              clientId: queuedExisting.clientId,
+              syncStatus: 'pending' as const,
+              syncError: undefined,
+            }
+          : {}),
       };
       const log = createLogItem(
         currentGroup.id,
@@ -940,6 +1108,22 @@ export default function App() {
         notifications: [...newNotifs, ...(db.notifications || [])],
       });
 
+      if (queuedExisting) {
+        offlineQueueService.updateQueuedTransaction(
+          currentUser.userId,
+          queuedExisting.clientId,
+          updatedTx,
+          log,
+          newNotifs
+        );
+        if (typeof navigator !== 'undefined' && navigator.onLine) {
+          syncOfflineQueue({ silent: true });
+        } else {
+          showToast('تغییرات تراکنش آفلاین ذخیره شد.');
+        }
+        return;
+      }
+
       const cloudRes = await storageService.updateExpenseInCloud(
         currentGroup.id,
         {
@@ -954,12 +1138,18 @@ export default function App() {
         showToast('تغییرات تراکنش ذخیره شد.');
       }
     } else {
+      const clientId = generateClientId();
+      const currentlyOffline =
+        typeof navigator !== 'undefined' && navigator.onLine === false;
+
       const newTx: Transaction = {
         ...txData,
         id: `tx-${Date.now()}`,
+        clientId,
         createdByMemberId: activeMember?.id || currentGroup.activeMemberId,
         createdByUserId: currentUser.userId,
         createdAt: new Date().toISOString(),
+        ...(currentlyOffline ? { syncStatus: 'pending' as const } : {}),
       };
       const actionType: ActivityActionType =
         newTx.type === 'transfer' ? 'settle_debt' : 'create_transaction';
@@ -991,12 +1181,29 @@ export default function App() {
           transactionId: newTx.id,
         });
 
-      await persistDb({
+      const optimisticDb: AppDatabase = {
         ...db,
         transactions: [newTx, ...db.transactions],
         activityLogs: [log, ...db.activityLogs],
         notifications: [...newNotifs, ...(db.notifications || [])],
-      });
+      };
+
+      if (currentlyOffline) {
+        offlineQueueService.enqueue({
+          clientId,
+          userId: currentUser.userId,
+          groupId: currentGroup.id,
+          groupName: currentGroup.name,
+          transaction: { ...newTx, syncStatus: 'pending' },
+          log,
+          notifications: newNotifs,
+        });
+        await persistDb(optimisticDb);
+        showToast('آفلاین ذخیره شد؛ پس از اتصال همگام‌سازی می‌شود.');
+        return;
+      }
+
+      await persistDb(optimisticDb);
 
       const cloudRes = await storageService.createExpenseInCloud(
         currentGroup.id,
@@ -1006,15 +1213,38 @@ export default function App() {
           notifications: newNotifs,
         }
       );
-      if (!cloudRes.ok && cloudRes.error) {
-        showToast(cloudRes.error, true);
-      } else {
+
+      if (cloudRes.ok) {
         showToast('تراکنش جدید ثبت شد.');
+      } else if (cloudRes.isNetworkError) {
+        const queuedTx: Transaction = { ...newTx, syncStatus: 'pending' };
+        offlineQueueService.enqueue({
+          clientId,
+          userId: currentUser.userId,
+          groupId: currentGroup.id,
+          groupName: currentGroup.name,
+          transaction: queuedTx,
+          log,
+          notifications: newNotifs,
+        });
+        const pendingDb: AppDatabase = {
+          ...optimisticDb,
+          transactions: optimisticDb.transactions.map((t) =>
+            t.id === newTx.id ? queuedTx : t
+          ),
+        };
+        await persistDb(pendingDb);
+        showToast('در صف همگام‌سازی آفلاین ذخیره شد.');
+      } else {
+        // Logical server error (e.g. 403 group archived by another member while online)
+        await persistDb(db);
+        showToast(cloudRes.error || 'خطا در ثبت تراکنش در سرور.', true);
+        refreshFromCloud(true);
       }
     }
   };
 
-  // Soft Delete Transaction -> Move to Trash
+  // Soft Delete Transaction -> Move to Trash (or discard directly if still in offline queue)
   const handleSoftDeleteTransaction = async (tx: Transaction) => {
     if (!currentGroup || !currentUser || currentGroup.isArchived) return;
     if (!canMemberModifyTransaction(currentGroup, tx)) {
@@ -1022,6 +1252,24 @@ export default function App() {
         'فقط ثبت‌کننده هزینه یا مدیر گروه اجازه حذف این مورد را دارد.',
         true
       );
+      return;
+    }
+
+    const queuedItem = offlineQueueService.findItem(
+      currentUser.userId,
+      tx.clientId || tx.id
+    );
+    if (queuedItem) {
+      offlineQueueService.removeItem(currentUser.userId, queuedItem.clientId);
+      await persistDb({
+        ...db,
+        transactions: db.transactions.filter(
+          (t) =>
+            t.id !== tx.id &&
+            (!queuedItem.clientId || t.clientId !== queuedItem.clientId)
+        ),
+      });
+      showToast('تراکنش از صف آفلاین حذف شد.');
       return;
     }
 
@@ -1129,12 +1377,16 @@ export default function App() {
     showToast('تراکنش برای همیشه حذف شد.');
   };
 
-  // One-click Mark Suggested Settlement as Paid
+  // One-click Mark Suggested Settlement as Paid (supports Offline Write Queue + Idempotency)
   const handleMarkSettlementPaid = async (s: SuggestedSettlement) => {
     if (!currentGroup || !currentUser || currentGroup.isArchived) return;
+    const clientId = generateClientId();
+    const currentlyOffline =
+      typeof navigator !== 'undefined' && navigator.onLine === false;
     const title = `تسویه حساب ${s.fromMemberName} با ${s.toMemberName}`;
     const newTx: Transaction = {
       id: `tx-settle-${Date.now()}`,
+      clientId,
       groupId: currentGroup.id,
       type: 'transfer',
       title,
@@ -1155,6 +1407,7 @@ export default function App() {
       createdByMemberId: activeMember?.id || currentGroup.activeMemberId,
       createdByUserId: currentUser.userId,
       createdAt: new Date().toISOString(),
+      ...(currentlyOffline ? { syncStatus: 'pending' as const } : {}),
     };
 
     const log = createLogItem(
@@ -1181,19 +1434,83 @@ export default function App() {
         transactionId: newTx.id,
       });
 
-    await persistDb({
+    const optimisticDb: AppDatabase = {
       ...db,
       transactions: [newTx, ...db.transactions],
       activityLogs: [log, ...db.activityLogs],
       notifications: [...newNotifs, ...(db.notifications || [])],
-    });
+    };
 
-    await storageService.createExpenseInCloud(currentGroup.id, {
-      transaction: newTx,
-      log,
-      notifications: newNotifs,
+    if (currentlyOffline) {
+      offlineQueueService.enqueue({
+        clientId,
+        userId: currentUser.userId,
+        groupId: currentGroup.id,
+        groupName: currentGroup.name,
+        transaction: { ...newTx, syncStatus: 'pending' },
+        log,
+        notifications: newNotifs,
+      });
+      await persistDb(optimisticDb);
+      showToast('تسویه آفلاین ذخیره شد؛ پس از اتصال همگام‌سازی می‌شود.');
+      return;
+    }
+
+    await persistDb(optimisticDb);
+
+    const cloudRes = await storageService.createExpenseInCloud(
+      currentGroup.id,
+      {
+        transaction: newTx,
+        log,
+        notifications: newNotifs,
+      }
+    );
+
+    if (cloudRes.ok) {
+      showToast(`تسویه حساب ${s.fromMemberName} به ${s.toMemberName} ثبت شد!`);
+    } else if (cloudRes.isNetworkError) {
+      const queuedTx: Transaction = { ...newTx, syncStatus: 'pending' };
+      offlineQueueService.enqueue({
+        clientId,
+        userId: currentUser.userId,
+        groupId: currentGroup.id,
+        groupName: currentGroup.name,
+        transaction: queuedTx,
+        log,
+        notifications: newNotifs,
+      });
+      await persistDb({
+        ...optimisticDb,
+        transactions: optimisticDb.transactions.map((t) =>
+          t.id === newTx.id ? queuedTx : t
+        ),
+      });
+      showToast('تسویه در صف همگام‌سازی آفلاین ذخیره شد.');
+    } else {
+      await persistDb(db);
+      showToast(cloudRes.error || 'خطا در ثبت تسویه در سرور.', true);
+      refreshFromCloud(true);
+    }
+  };
+
+  const handleDiscardQueuedItem = async (item: OfflineQueueItem) => {
+    if (!currentUserId || !db) return;
+    offlineQueueService.removeItem(currentUserId, item.clientId);
+    const nextTxs = db.transactions.filter(
+      (t) => t.clientId !== item.clientId && t.id !== item.transaction.id
+    );
+    await persistDb({
+      ...db,
+      transactions: nextTxs,
     });
-    showToast(`تسویه حساب ${s.fromMemberName} به ${s.toMemberName} ثبت شد!`);
+    showToast('تراکنش از صف همگام‌سازی حذف شد.');
+  };
+
+  const handleRetryQueuedItem = async (item: OfflineQueueItem) => {
+    if (!currentUserId) return;
+    offlineQueueService.resetToPending(currentUserId, item.clientId);
+    await syncOfflineQueue({ includeErrored: false, silent: false });
   };
 
   // Toggle Per-Group Notification Mute
@@ -1476,8 +1793,53 @@ export default function App() {
           </h1>
         </div>
 
-        {/* Top-Left (RTL end): Notification Bell Icon ONLY */}
-        <div className="flex items-center shrink-0">
+        {/* Top-Left (RTL end): Optional Compact Sync Queue Button + Notification Bell */}
+        <div className="flex items-center gap-1 shrink-0">
+          {offlineQueue.length > 0 && (() => {
+            const errorCount = offlineQueue.filter(
+              (i) => i.status === 'error'
+            ).length;
+            const hasErrors = errorCount > 0;
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  if (hasErrors || !isOnline) {
+                    setIsOfflineQueueModalOpen(true);
+                  } else {
+                    syncOfflineQueue({ includeErrored: false, silent: false });
+                  }
+                }}
+                className={`relative w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                  hasErrors
+                    ? 'text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40'
+                    : 'text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30'
+                }`}
+                title={
+                  hasErrors
+                    ? `${errorCount} تراکنش با خطای همگام‌سازی`
+                    : `${offlineQueue.length} تراکنش در انتظار همگام‌سازی`
+                }
+                aria-label="همگام‌سازی تراکنش‌های آفلاین"
+              >
+                {hasErrors ? (
+                  <AlertCircle className="w-4 h-4" />
+                ) : (
+                  <RefreshCw
+                    className={`w-4 h-4 ${isSyncingQueue ? 'animate-spin' : ''}`}
+                  />
+                )}
+                <span
+                  className={`absolute -top-0.5 -left-0.5 min-w-[17px] h-[17px] px-1 rounded-full text-white text-[10px] font-extrabold flex items-center justify-center tabular-nums ${
+                    hasErrors ? 'bg-rose-600' : 'bg-amber-600'
+                  }`}
+                >
+                  {offlineQueue.length}
+                </span>
+              </button>
+            );
+          })()}
+
           <button
             type="button"
             onClick={() => setIsNotifPopoverOpen(true)}
@@ -1494,6 +1856,26 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {/* Ultra-Compact Non-Intrusive Offline Status Strip (Only shown when offline) */}
+      {!isOnline && (
+        <div
+          role="status"
+          className="bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200/80 dark:border-amber-900/60 px-4 py-1 flex items-center justify-center gap-1.5 text-[11px] font-bold text-amber-800 dark:text-amber-300"
+        >
+          <WifiOff className="w-3.5 h-3.5 shrink-0" />
+          <span>حالت آفلاین</span>
+          {offlineQueue.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setIsOfflineQueueModalOpen(true)}
+              className="underline underline-offset-2 mr-1 cursor-pointer tabular-nums"
+            >
+              ({offlineQueue.length} در صف)
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Toast Notification */}
       {toastInfo && (
@@ -1850,11 +2232,33 @@ export default function App() {
                               </div>
 
                               <div className="space-y-1 min-w-0 flex-1">
-                                {/* Compact Single-Line Transaction Header: Title + Persian Date Inline */}
+                                {/* Compact Single-Line Transaction Header: Title + Sync Status + Persian Date Inline */}
                                 <div className="flex items-center justify-between gap-2 min-w-0">
-                                  <span className="font-bold text-sm sm:text-base text-slate-900 dark:text-slate-100 truncate">
-                                    {tx.title}
-                                  </span>
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <span className="font-bold text-sm sm:text-base text-slate-900 dark:text-slate-100 truncate">
+                                      {tx.title}
+                                    </span>
+                                    {tx.syncStatus === 'pending' && (
+                                      <span
+                                        className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-400 shrink-0"
+                                        title="در انتظار همگام‌سازی با سرور"
+                                      >
+                                        <CloudUpload className="w-3 h-3" />
+                                        <span className="hidden sm:inline">در انتظار</span>
+                                      </span>
+                                    )}
+                                    {tx.syncStatus === 'error' && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setIsOfflineQueueModalOpen(true)}
+                                        className="inline-flex items-center gap-0.5 text-[10px] font-bold text-rose-600 dark:text-rose-400 hover:underline shrink-0 cursor-pointer"
+                                        title={tx.syncError || 'خطا در همگام‌سازی'}
+                                      >
+                                        <AlertCircle className="w-3 h-3" />
+                                        <span>خطای ارسال</span>
+                                      </button>
+                                    )}
+                                  </div>
                                   <span className="text-[11px] text-slate-400 dark:text-slate-500 tabular-nums shrink-0">
                                     {formatPersianDate(tx.date)}
                                   </span>
@@ -2273,6 +2677,21 @@ export default function App() {
         onClose={() => setIsProfileModalOpen(false)}
         onSaveProfile={handleSaveUserProfile}
         onSignOut={handleSignOutProfile}
+      />
+
+      {/* Offline Sync Queue Sheet (for inspecting, retrying, or discarding queued transactions) */}
+      <OfflineSyncQueueModal
+        isOpen={isOfflineQueueModalOpen}
+        onClose={() => setIsOfflineQueueModalOpen(false)}
+        items={offlineQueue}
+        isOnline={isOnline}
+        isSyncing={isSyncingQueue}
+        onSyncAll={() => {
+          offlineQueueService.resetToPending(currentUserId);
+          syncOfflineQueue({ includeErrored: false, silent: false });
+        }}
+        onRetryItem={handleRetryQueuedItem}
+        onDiscardItem={handleDiscardQueuedItem}
       />
     </div>
   );

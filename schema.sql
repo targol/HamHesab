@@ -94,10 +94,12 @@ CREATE TABLE IF NOT EXISTS expenses (
   deleted_at TEXT,
   deleted_by_member_id TEXT,
   recurring_template_id TEXT,
+  client_id TEXT, -- Optional client-generated UUID for offline sync idempotency
   FOREIGN KEY (group_id) REFERENCES groups(id) ON DELETE CASCADE
 );
 
 CREATE INDEX IF NOT EXISTS idx_expenses_group_id ON expenses(group_id);
+CREATE INDEX IF NOT EXISTS idx_expenses_group_client_id ON expenses(group_id, client_id);
 
 -- 6. Expense Splits table (Normalized participant shares per expense)
 CREATE TABLE IF NOT EXISTS expense_splits (

@@ -218,7 +218,8 @@ export async function ensureD1Schema(db: D1Database): Promise<void> {
         is_deleted INTEGER NOT NULL DEFAULT 0,
         deleted_at TEXT,
         deleted_by_member_id TEXT,
-        recurring_template_id TEXT
+        recurring_template_id TEXT,
+        client_id TEXT
       )
     `),
     db.prepare(`
@@ -316,12 +317,18 @@ export async function ensureD1Schema(db: D1Database): Promise<void> {
       }
     }
 
-    const hasLegacyGroupType = colNames.has('type');
-    if (hasLegacyGroupType) {
+    const hasLegacyType = colNames.has('type');
+    const hasLegacyGroupType = colNames.has('group_type');
+    if (hasLegacyType || hasLegacyGroupType) {
       try {
-        await db.prepare(`ALTER TABLE groups DROP COLUMN type`).run();
+        if (hasLegacyType) {
+          await db.prepare(`ALTER TABLE groups DROP COLUMN type`).run();
+        }
+        if (hasLegacyGroupType) {
+          await db.prepare(`ALTER TABLE groups DROP COLUMN group_type`).run();
+        }
       } catch {
-        // Fallback for tables created with CHECK (type IN ('trip', 'household')): safe table rebuild
+        // Fallback when CHECK constraint blocks DROP COLUMN: safe table rebuild without dropping child rows
         await db.batch([
           db.prepare(`PRAGMA foreign_keys = OFF`),
           db.prepare(`
@@ -391,6 +398,24 @@ export async function ensureD1Schema(db: D1Database): Promise<void> {
       } catch {
         // Safe to ignore if already added concurrently
       }
+    }
+
+    if (!expenseColNames.has('client_id')) {
+      try {
+        await db.prepare(`ALTER TABLE expenses ADD COLUMN client_id TEXT`).run();
+      } catch {
+        // Safe to ignore if already added concurrently
+      }
+    }
+
+    try {
+      await db
+        .prepare(
+          `CREATE INDEX IF NOT EXISTS idx_expenses_group_client_id ON expenses(group_id, client_id)`
+        )
+        .run();
+    } catch {
+      // Safe to ignore if index already exists
     }
   } catch {
     // Ignore if already migrated

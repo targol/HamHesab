@@ -14,8 +14,10 @@ import {
   generateInviteCode,
   getDefaultGroupCategories,
 } from '../utils/formatters';
+import { offlineQueueService } from './offlineQueueService';
 
 const STORAGE_KEY = 'hamhesab_production_v1';
+const LAST_SYNCED_AT_KEY = 'hamhesab_last_synced_at_v1';
 
 /**
  * Clean Production Initial State — ZERO Demo Data, ZERO Fake Users.
@@ -53,10 +55,16 @@ export function migrateLocalStorage(rawParsed: Partial<AppDatabase>): AppDatabas
 
   const groups: Group[] = Array.isArray(rawParsed.groups)
     ? rawParsed.groups.map((rawGroup) => {
-        const { type: _legacyType, ...g } = rawGroup as Group & {
+        const {
+          type: _legacyType,
+          group_type: _legacyGroupType,
+          ...g
+        } = rawGroup as Group & {
           type?: unknown;
+          group_type?: unknown;
         };
         void _legacyType;
+        void _legacyGroupType;
         return {
           ...g,
           inviteCode: g.inviteCode || generateInviteCode('HAM'),
@@ -111,10 +119,14 @@ export interface CloudSyncResult<T = unknown> {
   mode: 'd1' | 'local';
   data?: T | null;
   error?: string;
+  status?: number;
+  isNetworkError?: boolean;
 }
 
 export interface IStorageService {
   isCloudflareD1Connected(): boolean;
+  isLocalPreviewOnly(): boolean;
+  getLastSyncedAt(): string | null;
   loadLocalDatabaseSync(): AppDatabase;
   loadDatabase(): Promise<AppDatabase>;
   saveDatabase(db: AppDatabase): Promise<void>;
@@ -203,13 +215,43 @@ export interface IStorageService {
 
 class SmartCloudflareD1StorageService implements IStorageService {
   private d1Available = false;
+  private nonD1LocalEnv = false;
 
   isCloudflareD1Connected(): boolean {
     return this.d1Available;
   }
 
+  isLocalPreviewOnly(): boolean {
+    return this.nonD1LocalEnv;
+  }
+
+  getLastSyncedAt(): string | null {
+    try {
+      return localStorage.getItem(LAST_SYNCED_AT_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  private setLastSyncedAt(iso: string): void {
+    try {
+      localStorage.setItem(LAST_SYNCED_AT_KEY, iso);
+    } catch {
+      // Ignore quota errors
+    }
+  }
+
   loadLocalDatabaseSync(): AppDatabase {
-    return this.getLocalDb();
+    const local = this.getLocalDb();
+    if (!local.currentUserId) return local;
+    return {
+      ...local,
+      transactions: offlineQueueService.reconcileWithTransactions(
+        local.currentUserId,
+        local.transactions,
+        { pruneConfirmed: false }
+      ),
+    };
   }
 
   private getLocalDb(): AppDatabase {
@@ -245,6 +287,17 @@ class SmartCloudflareD1StorageService implements IStorageService {
     url: string,
     init?: RequestInit
   ): Promise<CloudSyncResult<T>> {
+    // Fast-fail immediately when browser reports offline so UI never waits 8s for timeout
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      return {
+        ok: false,
+        mode: 'local',
+        data: null,
+        isNetworkError: true,
+        error: 'اتصال اینترنت برقرار نیست.',
+      };
+    }
+
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 8000);
     try {
@@ -258,20 +311,38 @@ class SmartCloudflareD1StorageService implements IStorageService {
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
+        // 5xx HTML responses (e.g. Cloudflare gateway 502/503/522) are transient network/server errors
+        if (res.status >= 500 || res.status === 0) {
+          return {
+            ok: false,
+            mode: 'd1',
+            data: null,
+            status: res.status,
+            isNetworkError: true,
+            error: 'خطای موقت در ارتباط با سرور. پس از برقراری ارتباط همگام‌سازی می‌شود.',
+          };
+        }
+        // Vite local dev preview fallback (200 HTML for /api/*)
         this.d1Available = false;
-        return { ok: true, mode: 'local', data: null };
+        this.nonD1LocalEnv = true;
+        return { ok: true, mode: 'local', data: null, isNetworkError: false };
       }
 
       const json = (await res.json().catch(() => null)) as
         | (T & { error?: string; ok?: boolean })
         | null;
 
+      this.nonD1LocalEnv = false;
+
       if (!res.ok || (json && json.ok === false)) {
-        this.d1Available = true;
+        const isTransient = res.status >= 500 || res.status === 408 || res.status === 429;
+        this.d1Available = !isTransient;
         return {
           ok: false,
           mode: 'd1',
           data: null,
+          status: res.status,
+          isNetworkError: isTransient,
           error:
             json?.error ||
             `خطای سرور (${res.status}) در ارتباط با پایگاه داده کلودفلر D1`,
@@ -279,10 +350,21 @@ class SmartCloudflareD1StorageService implements IStorageService {
       }
 
       this.d1Available = true;
-      return { ok: true, mode: 'd1', data: json as T };
+      return {
+        ok: true,
+        mode: 'd1',
+        data: json as T,
+        status: res.status,
+        isNetworkError: false,
+      };
     } catch {
-      this.d1Available = false;
-      return { ok: true, mode: 'local', data: null };
+      return {
+        ok: false,
+        mode: 'local',
+        data: null,
+        isNetworkError: true,
+        error: 'ارتباط با سرور برقرار نشد.',
+      };
     } finally {
       clearTimeout(timeoutId);
     }
@@ -381,11 +463,17 @@ class SmartCloudflareD1StorageService implements IStorageService {
           unsyncedLocalGroups.some((g) => g.id === ll.groupId)
       );
 
+      const reconciledTxs = offlineQueueService.reconcileWithTransactions(
+        local.currentUserId,
+        [...unsyncedLocalTxs, ...cloudTxs],
+        { pruneConfirmed: true }
+      );
+
       const merged = migrateLocalStorage({
         ...local,
         users: syncedUsers,
         groups: mergedGroups,
-        transactions: [...unsyncedLocalTxs, ...cloudTxs],
+        transactions: reconciledTxs,
         recurringTemplates:
           groupsRes.data.recurringTemplates || local.recurringTemplates,
         activityLogs: [...unsyncedLocalLogs, ...cloudLogs],
@@ -397,16 +485,25 @@ class SmartCloudflareD1StorageService implements IStorageService {
             : mergedGroups[0]?.id || '',
       });
       this.setLocalDb(merged);
+      this.setLastSyncedAt(new Date().toISOString());
       return merged;
     }
 
+    const offlineMergedLocal: AppDatabase = {
+      ...local,
+      users: syncedUsers,
+      transactions: offlineQueueService.reconcileWithTransactions(
+        local.currentUserId,
+        local.transactions,
+        { pruneConfirmed: false }
+      ),
+    };
+
     if (syncedUsers !== local.users) {
-      const updatedLocal = { ...local, users: syncedUsers };
-      this.setLocalDb(updatedLocal);
-      return updatedLocal;
+      this.setLocalDb(offlineMergedLocal);
     }
 
-    return local;
+    return offlineMergedLocal;
   }
 
   async saveDatabase(db: AppDatabase): Promise<void> {
@@ -710,17 +807,28 @@ class SmartCloudflareD1StorageService implements IStorageService {
     }
 
     const db = this.getLocalDb();
+    const {
+      type: _legacyImportedType,
+      group_type: _legacyImportedGroupType,
+      ...cleanParsedGroup
+    } = parsed.group as Group & { type?: unknown; group_type?: unknown };
+    void _legacyImportedType;
+    void _legacyImportedGroupType;
+
     const importedGroup: Group = {
-      ...parsed.group,
-      inviteCode: parsed.group.inviteCode || generateInviteCode('HAM'),
+      ...cleanParsedGroup,
+      inviteCode: cleanParsedGroup.inviteCode || generateInviteCode('HAM'),
       customCategories:
-        Array.isArray(parsed.group.customCategories) &&
-        parsed.group.customCategories.length > 0
-          ? parsed.group.customCategories
-          : getDefaultGroupCategories(parsed.group.id),
+        Array.isArray(cleanParsedGroup.customCategories) &&
+        cleanParsedGroup.customCategories.length > 0
+          ? cleanParsedGroup.customCategories
+          : getDefaultGroupCategories(cleanParsedGroup.id),
     };
     const incomingTxs: Transaction[] = Array.isArray(parsed.transactions)
-      ? parsed.transactions
+      ? parsed.transactions.filter(
+          (t: Partial<Transaction>) =>
+            t && (t.type === 'expense' || t.type === 'transfer')
+        )
       : [];
     const incomingRecs: RecurringExpenseTemplate[] = Array.isArray(
       parsed.recurringTemplates
