@@ -261,6 +261,10 @@ export const offlineQueueService = {
     return this.getUserQueue(userId);
   },
 
+  clearAll(): void {
+    writeRawQueue([]);
+  },
+
   /**
    * Reconciles server transactions with the local offline queue:
    * - Automatically prunes queued items that already exist on the server (matched by clientId or id).

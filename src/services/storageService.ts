@@ -18,6 +18,7 @@ import { offlineQueueService } from './offlineQueueService';
 
 const STORAGE_KEY = 'hamhesab_production_v1';
 const LAST_SYNCED_AT_KEY = 'hamhesab_last_synced_at_v1';
+const DB_EPOCH_KEY = 'hamhesab_db_epoch_v1';
 
 /**
  * Clean Production Initial State — ZERO Demo Data, ZERO Fake Users.
@@ -241,6 +242,37 @@ class SmartCloudflareD1StorageService implements IStorageService {
     }
   }
 
+  private getStoredDbEpoch(): string {
+    try {
+      return localStorage.getItem(DB_EPOCH_KEY) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  private setStoredDbEpoch(epoch: string): void {
+    try {
+      if (epoch) {
+        localStorage.setItem(DB_EPOCH_KEY, epoch);
+      }
+    } catch {
+      // Ignore quota errors
+    }
+  }
+
+  private clearAllStaleClientData(newEpoch: string): AppDatabase {
+    const clean = structuredClone(CLEAN_PRODUCTION_DB);
+    this.setLocalDb(clean);
+    offlineQueueService.clearAll();
+    try {
+      localStorage.removeItem(LAST_SYNCED_AT_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    this.setStoredDbEpoch(newEpoch);
+    return clean;
+  }
+
   loadLocalDatabaseSync(): AppDatabase {
     const local = this.getLocalDb();
     if (!local.currentUserId) return local;
@@ -373,12 +405,18 @@ class SmartCloudflareD1StorageService implements IStorageService {
   async loadDatabase(): Promise<AppDatabase> {
     const local = this.getLocalDb();
     if (!local.currentUserId) {
-      await this.apiRequest('/api/notifications?userId=probe');
+      const epochProbe = await this.apiRequest<{ dbEpoch?: string }>(
+        '/api/groups?meta=epoch'
+      );
+      if (epochProbe.ok && epochProbe.mode === 'd1' && epochProbe.data?.dbEpoch) {
+        this.setStoredDbEpoch(epochProbe.data.dbEpoch);
+      }
       return local;
     }
 
     const [groupsRes, notifsRes, userRes] = await Promise.all([
       this.apiRequest<{
+        dbEpoch?: string;
         groups: Group[];
         transactions: Transaction[];
         recurringTemplates: RecurringExpenseTemplate[];
@@ -391,6 +429,20 @@ class SmartCloudflareD1StorageService implements IStorageService {
         `/api/users?userId=${encodeURIComponent(local.currentUserId)}`
       ),
     ]);
+
+    // If the D1 database was wiped/reset (server dbEpoch changed), purge stale local cache
+    // immediately so old test groups/users are never re-uploaded to the fresh database.
+    if (
+      groupsRes.ok &&
+      groupsRes.mode === 'd1' &&
+      groupsRes.data?.dbEpoch
+    ) {
+      const serverEpoch = String(groupsRes.data.dbEpoch);
+      const localEpoch = this.getStoredDbEpoch();
+      if (serverEpoch && serverEpoch !== localEpoch) {
+        return this.clearAllStaleClientData(serverEpoch);
+      }
+    }
 
     const syncedUsers = (() => {
       if (userRes.ok && userRes.mode === 'd1' && userRes.data?.user) {

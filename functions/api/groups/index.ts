@@ -13,6 +13,19 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
     const url = new URL(request.url);
     const userId = url.searchParams.get('userId');
     const inviteCode = url.searchParams.get('inviteCode');
+    const metaQuery = url.searchParams.get('meta');
+
+    const epochRow = await env.DB.prepare(
+      `SELECT value FROM app_meta WHERE key = ? LIMIT 1`
+    )
+      .bind('db_reset_epoch')
+      .first<{ value?: string }>()
+      .catch(() => null);
+    const dbEpoch = epochRow?.value ? String(epochRow.value) : '';
+
+    if (metaQuery === 'epoch') {
+      return jsonResponse({ ok: true, dbEpoch });
+    }
 
     // Lookup single group by inviteCode for the "Join Group via Invite Code" modal
     if (inviteCode) {
@@ -293,6 +306,7 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
     }
 
     return jsonResponse({
+      dbEpoch,
       groups,
       transactions: allTransactions,
       recurringTemplates: allRecurring,

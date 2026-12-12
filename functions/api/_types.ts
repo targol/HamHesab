@@ -103,6 +103,11 @@ export async function assertGroupNotArchived(
 let schemaInitialized = false;
 let analyticsSchemaInitialized = false;
 
+export function resetD1SchemaCache(): void {
+  schemaInitialized = false;
+  analyticsSchemaInitialized = false;
+}
+
 export async function ensureAnalyticsSchema(db: D1Database): Promise<void> {
   if (analyticsSchemaInitialized) return;
   await db.batch([
@@ -444,6 +449,13 @@ export async function ensureD1Schema(db: D1Database): Promise<void> {
     `),
     db.prepare(`
       CREATE INDEX IF NOT EXISTS idx_device_link_codes_expires_at ON device_link_codes(expires_at)
+    `),
+    db.prepare(`
+      CREATE TABLE IF NOT EXISTS app_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
     `),
   ]);
 

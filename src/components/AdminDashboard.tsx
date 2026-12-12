@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   BarChart3,
   Download,
   Globe,
@@ -12,6 +13,7 @@ import {
   ShieldCheck,
   Smartphone,
   Sun,
+  Trash2,
   Users,
 } from 'lucide-react';
 import {
@@ -109,6 +111,12 @@ export const AdminDashboard: React.FC = () => {
   const [stats, setStats] = useState<AdminStatsResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [resetConfirmText, setResetConfirmText] = useState('');
+  const [isResettingDb, setIsResettingDb] = useState(false);
+  const [resetFeedback, setResetFeedback] = useState<{
+    text: string;
+    isError?: boolean;
+  } | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -208,6 +216,72 @@ export const AdminDashboard: React.FC = () => {
     setPasswordInput('');
     setStats(null);
     setErrorMessage('');
+  };
+
+  const handleResetDatabase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!storedPassword) return;
+    if (resetConfirmText.trim().toUpperCase() !== 'RESET') {
+      setResetFeedback({
+        text: 'برای تأیید، عبارت RESET را دقیقاً وارد کنید.',
+        isError: true,
+      });
+      return;
+    }
+
+    setIsResettingDb(true);
+    setResetFeedback(null);
+    try {
+      const response = await fetch('/api/admin/reset-db', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Password': storedPassword,
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ confirm: 'RESET_ALL_DATA' }),
+        cache: 'no-store',
+      });
+
+      const payload = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        dbEpoch?: string;
+        error?: string;
+      } | null;
+
+      if (!response.ok || !payload?.ok) {
+        setResetFeedback({
+          text: payload?.error || 'خطا در پاک‌سازی دیتابیس.',
+          isError: true,
+        });
+        return;
+      }
+
+      // Also wipe current browser cache and record new dbEpoch
+      try {
+        localStorage.removeItem('hamhesab_production_v1');
+        localStorage.removeItem('hamhesab_offline_tx_queue_v1');
+        localStorage.removeItem('hamhesab_last_synced_at_v1');
+        if (payload.dbEpoch) {
+          localStorage.setItem('hamhesab_db_epoch_v1', String(payload.dbEpoch));
+        }
+      } catch {
+        // ignore
+      }
+
+      setResetConfirmText('');
+      setResetFeedback({
+        text: 'دیتابیس D1 با موفقیت به‌طور کامل پاک و با ساختار جدید بازسازی شد.',
+      });
+      await fetchStats(storedPassword, false);
+    } catch {
+      setResetFeedback({
+        text: 'خطا در برقراری ارتباط با سرور.',
+        isError: true,
+      });
+    } finally {
+      setIsResettingDb(false);
+    }
   };
 
   const handleRefresh = () => {
@@ -608,6 +682,59 @@ export const AdminDashboard: React.FC = () => {
               </tbody>
             </table>
           </div>
+        </section>
+
+        {/* Danger Zone: Full Database Wipe & Fresh Schema Rebuild */}
+        <section className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-900/60 space-y-3.5">
+          <div className="flex items-center gap-2 text-rose-700 dark:text-rose-400">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <h2 className="text-sm font-extrabold">
+              پاک‌سازی کامل دیتابیس (شروع از صفر)
+            </h2>
+          </div>
+          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+            تمام کاربران، گروه‌ها، تراکنش‌ها، اعلان‌ها و آمار دیتابیس D1 حذف و جداول با ساختار تازه ساخته می‌شوند. برای تأیید عبارت <strong dir="ltr" className="font-mono text-rose-600 dark:text-rose-400">RESET</strong> را وارد کنید.
+          </p>
+
+          <form
+            onSubmit={handleResetDatabase}
+            className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
+          >
+            <input
+              type="text"
+              dir="ltr"
+              value={resetConfirmText}
+              onChange={(e) => setResetConfirmText(e.target.value)}
+              placeholder="RESET"
+              disabled={isResettingDb}
+              className="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-sm font-mono text-left"
+            />
+            <button
+              type="submit"
+              disabled={
+                isResettingDb ||
+                resetConfirmText.trim().toUpperCase() !== 'RESET'
+              }
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-45 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>
+                {isResettingDb ? 'در حال پاک‌سازی...' : 'پاک‌سازی کامل DB'}
+              </span>
+            </button>
+          </form>
+
+          {resetFeedback && (
+            <div
+              className={`text-xs font-semibold px-3 py-2 rounded-xl ${
+                resetFeedback.isError
+                  ? 'bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300'
+                  : 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+              }`}
+            >
+              {resetFeedback.text}
+            </div>
+          )}
         </section>
       </main>
     </div>

@@ -212,3 +212,10 @@ CREATE TABLE IF NOT EXISTS device_link_codes (
 );
 
 CREATE INDEX IF NOT EXISTS idx_device_link_codes_expires_at ON device_link_codes(expires_at);
+
+-- 14. App Metadata table (e.g., db_reset_epoch to invalidate stale browser caches after a full reset)
+CREATE TABLE IF NOT EXISTS app_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
