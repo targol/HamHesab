@@ -33,6 +33,7 @@ import {
 import { notificationService } from '../services/notificationService';
 import { storageService } from '../services/storageService';
 import { ANIMATED_AVATARS, UserAvatar } from './UserAvatar';
+import { DeveloperCredit } from './DeveloperCredit';
 import {
   APP_VERSION_CODE,
   APP_VERSION_NAME,
@@ -1132,12 +1133,15 @@ export const ProfileAndOnboardingModal: React.FC<
             </form>
           )}
 
-          {/* App Version Footer */}
-          <div className="pt-2 border-t border-stone-100 dark:border-slate-800/80 flex items-center justify-between text-[11px] text-slate-400 dark:text-slate-500">
-            <span>هم‌حساب</span>
-            <span className="font-mono font-semibold">
-              {toPersianVersionText(APP_VERSION_NAME, APP_VERSION_CODE)}
-            </span>
+          {/* App Version & Developer Credit Footer */}
+          <div className="pt-3 border-t border-stone-100 dark:border-slate-800/80 space-y-2">
+            <DeveloperCredit compact />
+            <div className="flex items-center justify-between text-[11px] text-slate-400 dark:text-slate-500">
+              <span>هم‌حساب</span>
+              <span className="font-mono font-semibold">
+                {toPersianVersionText(APP_VERSION_NAME, APP_VERSION_CODE)}
+              </span>
+            </div>
           </div>
         </div>
       </div>

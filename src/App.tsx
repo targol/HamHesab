@@ -75,6 +75,7 @@ import { ProfileAndOnboardingModal } from './components/ProfileAndOnboardingModa
 import { JoinGroupByInviteModal } from './components/JoinGroupByInviteModal';
 import { NotificationCenterPopover } from './components/NotificationCenterPopover';
 import { OfflineSyncQueueModal } from './components/OfflineSyncQueueModal';
+import { DeveloperCredit } from './components/DeveloperCredit';
 import { UserAvatar } from './components/UserAvatar';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { pingActiveDeviceOnce } from './utils/analyticsPing';
@@ -2031,6 +2032,9 @@ export default function App() {
                 )}
               </div>
             )}
+
+            {/* Subtle Developer Attribution Footer */}
+            <DeveloperCredit />
           </div>
         ) : (
           /* ==================================================================
