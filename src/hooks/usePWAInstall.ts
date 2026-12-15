@@ -43,6 +43,7 @@ if (typeof window !== 'undefined') {
 export function usePWAInstall() {
   const [, setTick] = useState(0);
   const [isIOS, setIsIOS] = useState(false);
+  const [isIOSNonSafari, setIsIOSNonSafari] = useState(false);
 
   useEffect(() => {
     globalIsInstalled = checkStandalone();
@@ -51,6 +52,16 @@ export function usePWAInstall() {
       /iphone|ipad|ipod/.test(userAgent) ||
       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
     setIsIOS(isIOSDevice);
+
+    if (isIOSDevice) {
+      const isOtherIOSBrowser =
+        /crios|fxios|edgios|opios|fban|fbav|instagram|telegram|whatsapp|line\//i.test(
+          userAgent
+        );
+      setIsIOSNonSafari(isOtherIOSBrowser);
+    } else {
+      setIsIOSNonSafari(false);
+    }
 
     const rerender = () => setTick((t) => t + 1);
     listeners.add(rerender);
@@ -91,6 +102,7 @@ export function usePWAInstall() {
     isInstallable: Boolean(globalDeferredPrompt),
     isInstalled: globalIsInstalled,
     isIOS,
+    isIOSNonSafari,
     install,
   };
 }

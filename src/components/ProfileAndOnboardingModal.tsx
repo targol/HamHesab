@@ -34,6 +34,7 @@ import { notificationService } from '../services/notificationService';
 import { storageService } from '../services/storageService';
 import { ANIMATED_AVATARS, UserAvatar } from './UserAvatar';
 import { DeveloperCredit } from './DeveloperCredit';
+import { PWAInstallButton } from './PWAInstallButton';
 import {
   APP_VERSION_CODE,
   APP_VERSION_NAME,
@@ -1111,6 +1112,8 @@ export const ProfileAndOnboardingModal: React.FC<
                   <span>{browserNotifEnabled ? 'اعلان فعال' : 'اعلان خاموش'}</span>
                 </button>
               </div>
+
+              {!isInitialOnboarding && <PWAInstallButton />}
 
               <div className="flex items-center justify-end gap-2.5 pt-2 border-t border-stone-200 dark:border-slate-800">
                 {!isInitialOnboarding && (
