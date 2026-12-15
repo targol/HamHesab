@@ -431,7 +431,8 @@ class SmartCloudflareD1StorageService implements IStorageService {
     ]);
 
     // If the D1 database was wiped/reset (server dbEpoch changed), purge stale local cache
-    // immediately so old test groups/users are never re-uploaded to the fresh database.
+    // immediately so old test groups/users are never re-uploaded to the fresh database —
+    // while NEVER wiping a brand-new or freshly logged-in post-reset user whose local epoch wasn't saved yet.
     if (
       groupsRes.ok &&
       groupsRes.mode === 'd1' &&
@@ -440,7 +441,43 @@ class SmartCloudflareD1StorageService implements IStorageService {
       const serverEpoch = String(groupsRes.data.dbEpoch);
       const localEpoch = this.getStoredDbEpoch();
       if (serverEpoch && serverEpoch !== localEpoch) {
-        return this.clearAllStaleClientData(serverEpoch);
+        const userExistsInPostResetDb = Boolean(
+          userRes.ok && userRes.mode === 'd1' && userRes.data?.user
+        );
+        const hasServerGroups =
+          Array.isArray(groupsRes.data.groups) &&
+          groupsRes.data.groups.length > 0;
+
+        // Normalize epoch string (supports both ms from Date.now() and seconds from SQLite strftime)
+        const parsedEpochNum = Number(serverEpoch);
+        const resetTimeMs =
+          Number.isFinite(parsedEpochNum) && parsedEpochNum > 0
+            ? parsedEpochNum < 1e12
+              ? parsedEpochNum * 1000
+              : parsedEpochNum
+            : NaN;
+
+        const currentLocalUser = local.users.find(
+          (u) => u.userId === local.currentUserId
+        );
+        const userCreatedMs = currentLocalUser?.createdAt
+          ? Date.parse(currentLocalUser.createdAt)
+          : NaN;
+        const createdAfterReset =
+          !localEpoch &&
+          Number.isFinite(resetTimeMs) &&
+          Number.isFinite(userCreatedMs) &&
+          userCreatedMs > resetTimeMs &&
+          local.groups.every((g) => {
+            const gMs = Date.parse(g.createdAt || '');
+            return Number.isFinite(gMs) && gMs > resetTimeMs;
+          });
+
+        if (userExistsInPostResetDb || hasServerGroups || createdAfterReset) {
+          this.setStoredDbEpoch(serverEpoch);
+        } else {
+          return this.clearAllStaleClientData(serverEpoch);
+        }
       }
     }
 

@@ -45,6 +45,43 @@ function serializeItemizedData(
   return { ok: true, value: serialized };
 }
 
+function sanitizeSplits(
+  rawSplits: unknown
+): Array<{
+  memberId: string;
+  amount: number;
+  percentage?: number;
+  shares?: number;
+}> | null {
+  if (!Array.isArray(rawSplits) || rawSplits.length === 0) return null;
+  const cleaned: Array<{
+    memberId: string;
+    amount: number;
+    percentage?: number;
+    shares?: number;
+  }> = [];
+  for (const s of rawSplits) {
+    if (!s || typeof s !== 'object') return null;
+    const rec = s as Record<string, unknown>;
+    const memberId = typeof rec.memberId === 'string' ? rec.memberId.trim() : '';
+    const amount = Number(rec.amount);
+    if (!memberId || !Number.isFinite(amount) || amount < 0) return null;
+    cleaned.push({
+      memberId,
+      amount,
+      percentage:
+        rec.percentage !== undefined && rec.percentage !== null && Number.isFinite(Number(rec.percentage))
+          ? Number(rec.percentage)
+          : undefined,
+      shares:
+        rec.shares !== undefined && rec.shares !== null && Number.isFinite(Number(rec.shares))
+          ? Number(rec.shares)
+          : undefined,
+    });
+  }
+  return cleaned.length > 0 ? cleaned : null;
+}
+
 function sanitizeClientId(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const trimmed = raw.trim();
@@ -185,10 +222,39 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
           400
         );
       }
+      if (!tx.id || typeof tx.id !== 'string' || !tx.title || typeof tx.title !== 'string' || !tx.title.trim()) {
+        return jsonResponse(
+          { ok: false, error: 'شناسه و عنوان تراکنش الزامی است.' },
+          400
+        );
+      }
+      const amountNum = Number(tx.amount);
+      const baseAmountNum = Number(tx.baseAmount);
+      const exchangeRateNum = Number(tx.exchangeRate);
+      if (
+        !Number.isFinite(amountNum) ||
+        amountNum <= 0 ||
+        !Number.isFinite(baseAmountNum) ||
+        baseAmountNum <= 0 ||
+        !Number.isFinite(exchangeRateNum) ||
+        exchangeRateNum <= 0
+      ) {
+        return jsonResponse(
+          { ok: false, error: 'مبلغ تراکنش و نرخ تبدیل باید عددی مثبت باشد.' },
+          400
+        );
+      }
       const safePayers = sanitizePayers(tx.payers);
       if (!safePayers) {
         return jsonResponse(
           { ok: false, error: 'اطلاعات پرداخت‌کنندگان نامعتبر است.' },
+          400
+        );
+      }
+      const safeSplits = sanitizeSplits(tx.splits);
+      if (!safeSplits) {
+        return jsonResponse(
+          { ok: false, error: 'اطلاعات تقسیم هزینه بین اعضا نامعتبر است.' },
           400
         );
       }
@@ -213,12 +279,12 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
           tx.id,
           groupId,
           tx.type,
-          tx.title,
+          tx.title.trim(),
           tx.category,
-          tx.amount,
+          amountNum,
           tx.currency,
-          tx.exchangeRate,
-          tx.baseAmount,
+          exchangeRateNum,
+          baseAmountNum,
           tx.date,
           tx.persianMonthKey || null,
           JSON.stringify(safePayers),
@@ -233,7 +299,7 @@ export const onRequestPost: PagesFunction<{ id: string }> = async ({
         )
       );
 
-      for (const s of tx.splits) {
+      for (const s of safeSplits) {
         statements.push(
           env.DB.prepare(
             `INSERT OR REPLACE INTO expense_splits (expense_id, group_id, member_id, amount, percentage, shares)
@@ -353,6 +419,18 @@ export const onRequestPut: PagesFunction<{ id: string }> = async ({
     await ensureD1Schema(env.DB);
 
     const groupId = params.id;
+    const groupRow = await env.DB.prepare(
+      `SELECT id FROM groups WHERE id = ? LIMIT 1`
+    )
+      .bind(groupId)
+      .first<{ id?: string }>();
+    if (!groupRow) {
+      return jsonResponse(
+        { ok: false, error: 'این گروه دیگر وجود ندارد یا حذف شده است.' },
+        404
+      );
+    }
+
     const lockedResponse = await assertGroupNotArchived(env.DB, groupId);
     if (lockedResponse) return lockedResponse;
     const body = (await request.json()) as {
@@ -419,10 +497,39 @@ export const onRequestPut: PagesFunction<{ id: string }> = async ({
         400
       );
     }
+    if (!tx.id || typeof tx.id !== 'string' || !tx.title || typeof tx.title !== 'string' || !tx.title.trim()) {
+      return jsonResponse(
+        { ok: false, error: 'شناسه و عنوان تراکنش الزامی است.' },
+        400
+      );
+    }
+    const amountNum = Number(tx.amount);
+    const baseAmountNum = Number(tx.baseAmount);
+    const exchangeRateNum = Number(tx.exchangeRate);
+    if (
+      !Number.isFinite(amountNum) ||
+      amountNum <= 0 ||
+      !Number.isFinite(baseAmountNum) ||
+      baseAmountNum <= 0 ||
+      !Number.isFinite(exchangeRateNum) ||
+      exchangeRateNum <= 0
+    ) {
+      return jsonResponse(
+        { ok: false, error: 'مبلغ تراکنش و نرخ تبدیل باید عددی مثبت باشد.' },
+        400
+      );
+    }
     const safePayers = sanitizePayers(tx.payers);
     if (!safePayers) {
       return jsonResponse(
         { ok: false, error: 'اطلاعات پرداخت‌کنندگان نامعتبر است.' },
+        400
+      );
+    }
+    const safeSplits = sanitizeSplits(tx.splits);
+    if (!safeSplits) {
+      return jsonResponse(
+        { ok: false, error: 'اطلاعات تقسیم هزینه بین اعضا نامعتبر است.' },
         400
       );
     }
@@ -446,12 +553,12 @@ export const onRequestPut: PagesFunction<{ id: string }> = async ({
          WHERE id = ? AND group_id = ?`
       ).bind(
         tx.type,
-        tx.title,
+        tx.title.trim(),
         tx.category,
-        tx.amount,
+        amountNum,
         tx.currency,
-        tx.exchangeRate,
-        tx.baseAmount,
+        exchangeRateNum,
+        baseAmountNum,
         tx.date,
         tx.persianMonthKey || null,
         JSON.stringify(safePayers),
@@ -470,7 +577,7 @@ export const onRequestPut: PagesFunction<{ id: string }> = async ({
       ).bind(tx.id, groupId),
     ];
 
-    for (const s of tx.splits) {
+    for (const s of safeSplits) {
       statements.push(
         env.DB.prepare(
           `INSERT INTO expense_splits (expense_id, group_id, member_id, amount, percentage, shares)
