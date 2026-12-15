@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   CloudUpload,
   Edit3,
+  HelpCircle,
   KeyRound,
   Lock,
   PieChart,
@@ -78,6 +79,7 @@ import { JoinGroupByInviteModal } from './components/JoinGroupByInviteModal';
 import { NotificationCenterPopover } from './components/NotificationCenterPopover';
 import { OfflineSyncQueueModal } from './components/OfflineSyncQueueModal';
 import { IOSInstallGuideModal } from './components/IOSInstallGuideModal';
+import { HelpCategoryId, HelpModal } from './components/HelpModal';
 import { DeveloperCredit } from './components/DeveloperCredit';
 import { UserAvatar } from './components/UserAvatar';
 import { usePWAInstall } from './hooks/usePWAInstall';
@@ -149,6 +151,9 @@ export default function App() {
   const [isProfileModalOpen, setIsProfileModalOpen] = useState(false);
   const [isOfflineQueueModalOpen, setIsOfflineQueueModalOpen] = useState(false);
   const [isIOSInstallModalOpen, setIsIOSInstallModalOpen] = useState(false);
+  const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
+  const [helpCategoryOverride, setHelpCategoryOverride] =
+    useState<HelpCategoryId | null>(null);
   const [isIOSBannerDismissed, setIsIOSBannerDismissed] = useState<boolean>(
     () => {
       try {
@@ -1859,6 +1864,19 @@ export default function App() {
 
           <button
             type="button"
+            onClick={() => {
+              setHelpCategoryOverride(null);
+              setIsHelpModalOpen(true);
+            }}
+            className="w-9 h-9 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            title="راهنما"
+            aria-label="راهنمای استفاده از برنامه"
+          >
+            <HelpCircle className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
             onClick={() => setIsNotifPopoverOpen(true)}
             className="relative w-9 h-9 rounded-full flex items-center justify-center text-slate-600 dark:text-slate-300 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors"
             title="اعلان‌ها"
@@ -2650,6 +2668,10 @@ export default function App() {
             setPrefillTransfer(null);
           }}
           group={currentGroup}
+          onOpenHelp={() => {
+            setHelpCategoryOverride('splits');
+            setIsHelpModalOpen(true);
+          }}
           editingTransaction={editingTx}
           prefillTransfer={prefillTransfer}
           onQuickAddCategory={async (newCat) => {
@@ -2760,6 +2782,25 @@ export default function App() {
         isOpen={isIOSInstallModalOpen}
         onClose={() => setIsIOSInstallModalOpen(false)}
         isIOSNonSafari={isIOSNonSafari}
+      />
+
+      {/* Quick Categorized In-App Help Modal (Reachable from everywhere via Header ? or TransactionModal ?) */}
+      <HelpModal
+        isOpen={isHelpModalOpen}
+        onClose={() => {
+          setIsHelpModalOpen(false);
+          setHelpCategoryOverride(null);
+        }}
+        initialCategory={
+          helpCategoryOverride ||
+          ((!currentGroup
+            ? 'groups'
+            : activeTab === 'balances'
+              ? 'settlements'
+              : activeTab === 'transactions'
+                ? 'splits'
+                : 'groups') as HelpCategoryId)
+        }
       />
     </div>
   );

@@ -5,6 +5,7 @@ import {
   Calculator,
   Check,
   Coins,
+  HelpCircle,
   Plus,
   Receipt,
   Trash2,
@@ -70,6 +71,7 @@ interface TransactionModalProps {
     amountBase: number;
   } | null;
   onQuickAddCategory?: (newCat: CustomCategory) => Promise<void> | void;
+  onOpenHelp?: () => void;
   onSave: (
     txData: Omit<Transaction, 'id' | 'createdAt' | 'createdByMemberId'>,
     existingId?: string
@@ -91,6 +93,7 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
   editingTransaction,
   prefillTransfer,
   onQuickAddCategory,
+  onOpenHelp,
   onSave,
 }) => {
   const activeMembers = useMemo(
@@ -1059,15 +1062,28 @@ export const TransactionModal: React.FC<TransactionModalProps> = ({
           <h2 className="text-base sm:text-lg font-bold text-slate-900 dark:text-slate-100">
             {editingTransaction ? 'ویرایش تراکنش' : 'تراکنش جدید'}
           </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="w-9 h-9 flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors"
-            aria-label="بستن"
-            title="بستن"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1">
+            {onOpenHelp && (
+              <button
+                type="button"
+                onClick={onOpenHelp}
+                className="w-9 h-9 flex items-center justify-center rounded-xl text-slate-500 hover:text-teal-700 dark:hover:text-teal-400 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                aria-label="راهنمای ثبت و تقسیم هزینه"
+                title="راهنمای ثبت و تقسیم هزینه"
+              >
+                <HelpCircle className="w-5 h-5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-9 h-9 flex items-center justify-center rounded-xl text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-stone-100 dark:hover:bg-slate-800 transition-colors"
+              aria-label="بستن"
+              title="بستن"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         <form
