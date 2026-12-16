@@ -103,15 +103,56 @@ export async function sha256Hex(input: string): Promise<string> {
   return bytesToHex(new Uint8Array(digest));
 }
 
-export function generateFormattedLinkCode(): { raw: string; formatted: string } {
-  const randomBytes = new Uint8Array(8);
-  crypto.getRandomValues(randomBytes);
-  let raw = '';
-  for (let i = 0; i < 8; i++) {
-    raw += LINK_CODE_ALPHABET[randomBytes[i] % LINK_CODE_ALPHABET.length];
+function generateUnbiasedCode(length: number): string {
+  const alphabetLen = LINK_CODE_ALPHABET.length; // 30
+  const maxValidByte = Math.floor(256 / alphabetLen) * alphabetLen; // 240
+  let out = '';
+  const buf = new Uint8Array(length * 2);
+  while (out.length < length) {
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < buf.length && out.length < length; i++) {
+      if (buf[i] < maxValidByte) {
+        out += LINK_CODE_ALPHABET[buf[i] % alphabetLen];
+      }
+    }
   }
+  return out;
+}
+
+export function generateFormattedLinkCode(): { raw: string; formatted: string } {
+  const raw = generateUnbiasedCode(8);
   return {
     raw,
     formatted: `${raw.slice(0, 4)}-${raw.slice(4)}`,
   };
+}
+
+export function normalizeRecoveryCode(raw: string): string {
+  return raw
+    .replace(/[۰-۹]/g, (d) => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+/**
+ * Generates a high-entropy 12-character emergency recovery code (XXXX-XXXX-XXXX, ~59 bits entropy).
+ */
+export function generateFormattedRecoveryCode(): {
+  raw: string;
+  formatted: string;
+} {
+  const raw = generateUnbiasedCode(12);
+  return {
+    raw,
+    formatted: `${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`,
+  };
+}
+
+/**
+ * Generates a strong, human-readable temporary password for admin password resets (XXXXX-XXXXX, ~49 bits entropy).
+ */
+export function generateTemporaryPassword(): string {
+  const raw = generateUnbiasedCode(10);
+  return `${raw.slice(0, 5)}-${raw.slice(5, 10)}`;
 }

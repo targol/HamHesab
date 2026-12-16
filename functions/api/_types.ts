@@ -433,6 +433,9 @@ export async function ensureD1Schema(db: D1Database): Promise<void> {
         identifier TEXT NOT NULL UNIQUE,
         password_hash TEXT NOT NULL,
         password_salt TEXT NOT NULL,
+        recovery_code_hash TEXT,
+        recovery_code_salt TEXT,
+        must_change_password INTEGER NOT NULL DEFAULT 0,
         updated_at TEXT NOT NULL
       )
     `),
@@ -458,6 +461,50 @@ export async function ensureD1Schema(db: D1Database): Promise<void> {
       )
     `),
   ]);
+
+  // Safely ensure password recovery columns exist on legacy D1 databases
+  try {
+    const credCols = await db
+      .prepare(`PRAGMA table_info(user_credentials)`)
+      .all<{ name: string }>();
+    const credColNames = new Set(
+      (credCols.results || []).map((col) => col.name)
+    );
+
+    if (!credColNames.has('recovery_code_hash')) {
+      try {
+        await db
+          .prepare(`ALTER TABLE user_credentials ADD COLUMN recovery_code_hash TEXT`)
+          .run();
+      } catch {
+        // Safe to ignore if already added concurrently
+      }
+    }
+
+    if (!credColNames.has('recovery_code_salt')) {
+      try {
+        await db
+          .prepare(`ALTER TABLE user_credentials ADD COLUMN recovery_code_salt TEXT`)
+          .run();
+      } catch {
+        // Safe to ignore if already added concurrently
+      }
+    }
+
+    if (!credColNames.has('must_change_password')) {
+      try {
+        await db
+          .prepare(
+            `ALTER TABLE user_credentials ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0`
+          )
+          .run();
+      } catch {
+        // Safe to ignore if already added concurrently
+      }
+    }
+  } catch {
+    // Ignore if already migrated
+  }
 
   await ensureAnalyticsSchema(db);
 

@@ -1,6 +1,7 @@
 import { ensureD1Schema, jsonResponse, PagesFunction } from '../_types';
 import {
   constantTimeHexEqual,
+  generateFormattedRecoveryCode,
   generateSaltHex,
   hashPasswordPBKDF2,
   normalizeLoginIdentifier,
@@ -85,7 +86,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
 
     // If credentials already exist for this user, require current password verification
     const existingCred = await env.DB.prepare(
-      `SELECT user_id, identifier, password_hash, password_salt
+      `SELECT user_id, identifier, password_hash, password_salt, must_change_password
        FROM user_credentials WHERE user_id = ?`
     )
       .bind(userId)
@@ -94,6 +95,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         identifier: string;
         password_hash: string;
         password_salt: string;
+        must_change_password?: number | null;
       }>();
 
     if (existingCred) {
@@ -111,6 +113,15 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
       );
       if (!constantTimeHexEqual(checkHash, String(existingCred.password_hash))) {
         return jsonResponse({ ok: false, error: 'رمز عبور فعلی نادرست است.' }, 401);
+      }
+      if (
+        Number(existingCred.must_change_password || 0) === 1 &&
+        password === currentPassword
+      ) {
+        return jsonResponse(
+          { ok: false, error: 'رمز عبور جدید باید با رمز موقت فعلی متفاوت باشد.' },
+          400
+        );
       }
     }
 
@@ -131,21 +142,41 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
     const newSalt = generateSaltHex();
     const newHash = await hashPasswordPBKDF2(password, newSalt);
 
+    const recovery = generateFormattedRecoveryCode();
+    const recoverySalt = generateSaltHex();
+    const recoveryHash = await hashPasswordPBKDF2(recovery.raw, recoverySalt);
+
     await env.DB.prepare(
-      `INSERT INTO user_credentials (user_id, identifier, password_hash, password_salt, updated_at)
-       VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO user_credentials (
+         user_id, identifier, password_hash, password_salt,
+         recovery_code_hash, recovery_code_salt, must_change_password, updated_at
+       )
+       VALUES (?, ?, ?, ?, ?, ?, 0, ?)
        ON CONFLICT(user_id) DO UPDATE SET
          identifier = excluded.identifier,
          password_hash = excluded.password_hash,
          password_salt = excluded.password_salt,
+         recovery_code_hash = excluded.recovery_code_hash,
+         recovery_code_salt = excluded.recovery_code_salt,
+         must_change_password = 0,
          updated_at = excluded.updated_at`
     )
-      .bind(userId, normalizedIdentifier, newHash, newSalt, nowIso)
+      .bind(
+        userId,
+        normalizedIdentifier,
+        newHash,
+        newSalt,
+        recoveryHash,
+        recoverySalt,
+        nowIso
+      )
       .run();
 
     return jsonResponse({
       ok: true,
       loginIdentifier: normalizedIdentifier,
+      recoveryCode: recovery.formatted,
+      mustChangePassword: false,
     });
   } catch (err) {
     return jsonResponse(

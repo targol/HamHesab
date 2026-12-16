@@ -22,7 +22,8 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
          u.muted_group_ids,
          u.browser_notifications_enabled,
          u.created_at,
-         c.identifier AS login_identifier
+         c.identifier AS login_identifier,
+         c.must_change_password AS must_change_password
        FROM users u
        LEFT JOIN user_credentials c ON c.user_id = u.user_id
        WHERE u.user_id = ?`
@@ -44,6 +45,7 @@ export const onRequestGet: PagesFunction = async ({ request, env }) => {
         browserNotificationsEnabled: Boolean(row.browser_notifications_enabled),
         createdAt: row.created_at,
         loginIdentifier: row.login_identifier || undefined,
+        mustChangePassword: Boolean(row.must_change_password),
       },
     });
   } catch (err) {

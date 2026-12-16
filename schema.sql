@@ -192,12 +192,15 @@ CREATE TABLE IF NOT EXISTS analytics_counters (
   updated_at TEXT NOT NULL
 );
 
--- 12. Cross-Device User Login Credentials (PBKDF2-SHA256 hashed password + unique login identifier)
+-- 12. Cross-Device User Login Credentials (PBKDF2-SHA256 hashed password + recovery code + forced reset flag)
 CREATE TABLE IF NOT EXISTS user_credentials (
   user_id TEXT PRIMARY KEY,
   identifier TEXT NOT NULL UNIQUE,
   password_hash TEXT NOT NULL,
   password_salt TEXT NOT NULL,
+  recovery_code_hash TEXT,
+  recovery_code_salt TEXT,
+  must_change_password INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL
 );
 

@@ -3,8 +3,11 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
+  Check,
+  Copy,
   Download,
   Globe,
+  KeyRound,
   Layers,
   Lock,
   LogOut,
@@ -15,6 +18,7 @@ import {
   Sun,
   Trash2,
   Users,
+  X,
 } from 'lucide-react';
 import {
   formatPersianDateTime,
@@ -118,6 +122,18 @@ export const AdminDashboard: React.FC = () => {
     isError?: boolean;
   } | null>(null);
 
+  // User temporary password reset state
+  const [targetIdentifier, setTargetIdentifier] = useState('');
+  const [isIssuingTempPassword, setIsIssuingTempPassword] = useState(false);
+  const [tempPasswordResult, setTempPasswordResult] = useState<{
+    identifier: string;
+    temporaryPassword: string;
+  } | null>(null);
+  const [tempPasswordError, setTempPasswordError] = useState('');
+  const [copiedTempType, setCopiedTempType] = useState<'pass' | 'msg' | null>(
+    null
+  );
+
   useEffect(() => {
     const root = document.documentElement;
     if (isDark) {
@@ -216,6 +232,76 @@ export const AdminDashboard: React.FC = () => {
     setPasswordInput('');
     setStats(null);
     setErrorMessage('');
+    setTempPasswordResult(null);
+    setTempPasswordError('');
+  };
+
+  const handleIssueTemporaryPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!storedPassword) return;
+    const trimmed = targetIdentifier.trim();
+    if (!trimmed) {
+      setTempPasswordError('لطفاً شناسه ورود کاربر (ایمیل، موبایل یا نام کاربری) را وارد کنید.');
+      return;
+    }
+
+    setIsIssuingTempPassword(true);
+    setTempPasswordError('');
+    setTempPasswordResult(null);
+    setCopiedTempType(null);
+
+    try {
+      const response = await fetch('/api/admin/reset-user-password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Password': storedPassword,
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ identifier: trimmed }),
+        cache: 'no-store',
+      });
+
+      const payload = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        identifier?: string;
+        temporaryPassword?: string;
+        error?: string;
+      } | null;
+
+      if (response.status === 401) {
+        setTempPasswordError(payload?.error || 'دسترسی مدیر نامعتبر است.');
+        return;
+      }
+
+      if (!response.ok || !payload?.ok || !payload.temporaryPassword) {
+        setTempPasswordError(
+          payload?.error || 'خطا در صدور رمز عبور موقت برای کاربر.'
+        );
+        return;
+      }
+
+      setTempPasswordResult({
+        identifier: payload.identifier || trimmed,
+        temporaryPassword: payload.temporaryPassword,
+      });
+      setTargetIdentifier('');
+    } catch {
+      setTempPasswordError('خطا در برقراری ارتباط با سرور.');
+    } finally {
+      setIsIssuingTempPassword(false);
+    }
+  };
+
+  const handleCopyTempValue = async (text: string, type: 'pass' | 'msg') => {
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedTempType(type);
+      setTimeout(() => setCopiedTempType(null), 2200);
+    } catch {
+      // ignore clipboard restrictions
+    }
   };
 
   const handleResetDatabase = async (e: React.FormEvent) => {
@@ -682,6 +768,129 @@ export const AdminDashboard: React.FC = () => {
               </tbody>
             </table>
           </div>
+        </section>
+
+        {/* User Password Recovery Support Card (Admin-Issued Temporary Password) */}
+        <section className="p-4 sm:p-5 rounded-2xl bg-white dark:bg-slate-900 border border-stone-200 dark:border-slate-800 space-y-3.5">
+          <div className="flex items-center gap-2 text-teal-700 dark:text-teal-400">
+            <KeyRound className="w-4 h-4 shrink-0" />
+            <h2 className="text-sm font-extrabold text-slate-900 dark:text-slate-100">
+              بازنشانی رمز عبور کاربر (صدور رمز موقت)
+            </h2>
+          </div>
+          <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+            اگر کاربری هم رمز عبور و هم کد بازیابی اضطراری خود را فراموش کرده است، شناسه ورود او (ایمیل، موبایل یا نام کاربری) را وارد کنید تا رمز موقت صادر شود. کاربر پس از ورود با این رمز ملزم به تعیین رمز جدید خواهد بود.
+          </p>
+
+          <form
+            onSubmit={handleIssueTemporaryPassword}
+            className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5"
+          >
+            <input
+              type="text"
+              dir="ltr"
+              value={targetIdentifier}
+              onChange={(e) => setTargetIdentifier(e.target.value)}
+              placeholder="ایمیل، موبایل یا نام کاربری کاربر"
+              disabled={isIssuingTempPassword}
+              className="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl bg-stone-50 dark:bg-slate-800 border border-stone-200 dark:border-slate-700 text-sm text-left text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-600"
+            />
+            <button
+              type="submit"
+              disabled={isIssuingTempPassword || !targetIdentifier.trim()}
+              className="min-h-[42px] px-4 py-2 rounded-xl bg-teal-600 hover:bg-teal-700 disabled:opacity-45 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer shrink-0"
+            >
+              <KeyRound className="w-4 h-4" />
+              <span>
+                {isIssuingTempPassword ? 'در حال صدور...' : 'صدور رمز موقت'}
+              </span>
+            </button>
+          </form>
+
+          {tempPasswordError && (
+            <div className="text-xs font-semibold px-3 py-2 rounded-xl bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300">
+              {tempPasswordError}
+            </div>
+          )}
+
+          {tempPasswordResult && (
+            <div className="p-3.5 rounded-xl bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800/60 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-xs font-bold text-teal-800 dark:text-teal-300">
+                  رمز موقت برای{' '}
+                  <span className="font-mono" dir="ltr">
+                    {tempPasswordResult.identifier}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setTempPasswordResult(null)}
+                  className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-white/60 dark:hover:bg-slate-800 cursor-pointer"
+                  aria-label="بستن"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-teal-200/80 dark:border-teal-800/70">
+                <span
+                  className="font-mono font-extrabold text-base tracking-wider text-slate-900 dark:text-slate-100 select-all"
+                  dir="ltr"
+                >
+                  {tempPasswordResult.temporaryPassword}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyTempValue(
+                        tempPasswordResult.temporaryPassword,
+                        'pass'
+                      )
+                    }
+                    className="min-h-[34px] px-2.5 py-1 rounded-lg bg-stone-100 dark:bg-slate-800 hover:bg-stone-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {copiedTempType === 'pass' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5 text-teal-600" />
+                        <span>کپی شد</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>کپی رمز</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyTempValue(
+                        `سلام!\nرمز عبور موقت شما در «هم‌حساب» برای شناسه ${tempPasswordResult.identifier}:\n\n${tempPasswordResult.temporaryPassword}\n\nپس از ورود با این رمز، برنامه از شما می‌خواهد رمز عبور جدید خودتان را انتخاب کنید.`,
+                        'msg'
+                      )
+                    }
+                    className="min-h-[34px] px-2.5 py-1 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    {copiedTempType === 'msg' ? (
+                      <>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>پیام کپی شد</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>کپی پیام ارسال</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                این رمز فقط همین یک‌بار نمایش داده می‌شود و در سرور به‌صورت رمزنگاری‌شده ذخیره شده است.
+              </p>
+            </div>
+          )}
         </section>
 
         {/* Danger Zone: Full Database Wipe & Fresh Schema Rebuild */}

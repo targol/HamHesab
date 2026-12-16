@@ -50,6 +50,7 @@ export interface UserProfile {
   browserNotificationsEnabled?: boolean;
   createdAt: string;        // Automatic app membership timestamp
   loginIdentifier?: string; // Optional email/phone/username for cross-device login
+  mustChangePassword?: boolean; // True when logged in with an admin-issued temporary password
 }
 
 export interface Member {

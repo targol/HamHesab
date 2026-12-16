@@ -138,11 +138,29 @@ export interface IStorageService {
     identifier: string,
     password: string,
     currentPassword?: string
-  ): Promise<CloudSyncResult<{ ok: boolean; loginIdentifier: string }>>;
+  ): Promise<
+    CloudSyncResult<{
+      ok: boolean;
+      loginIdentifier: string;
+      recoveryCode?: string;
+      mustChangePassword?: boolean;
+    }>
+  >;
   loginWithCredentials(
     identifier: string,
     password: string
   ): Promise<CloudSyncResult<{ ok: boolean; user: UserProfile }>>;
+  resetPasswordWithRecoveryCode(
+    identifier: string,
+    recoveryCode: string,
+    newPassword: string
+  ): Promise<
+    CloudSyncResult<{
+      ok: boolean;
+      recoveryCode: string;
+      user: UserProfile;
+    }>
+  >;
   createDeviceLinkCode(
     user: UserProfile
   ): Promise<CloudSyncResult<{ ok: boolean; code: string; expiresAt: string }>>;
@@ -619,19 +637,28 @@ class SmartCloudflareD1StorageService implements IStorageService {
     identifier: string,
     password: string,
     currentPassword?: string
-  ): Promise<CloudSyncResult<{ ok: boolean; loginIdentifier: string }>> {
-    return this.apiRequest<{ ok: boolean; loginIdentifier: string }>(
-      '/api/auth/credentials',
-      {
-        method: 'POST',
-        body: JSON.stringify({
-          user,
-          identifier,
-          password,
-          currentPassword,
-        }),
-      }
-    );
+  ): Promise<
+    CloudSyncResult<{
+      ok: boolean;
+      loginIdentifier: string;
+      recoveryCode?: string;
+      mustChangePassword?: boolean;
+    }>
+  > {
+    return this.apiRequest<{
+      ok: boolean;
+      loginIdentifier: string;
+      recoveryCode?: string;
+      mustChangePassword?: boolean;
+    }>('/api/auth/credentials', {
+      method: 'POST',
+      body: JSON.stringify({
+        user,
+        identifier,
+        password,
+        currentPassword,
+      }),
+    });
   }
 
   async loginWithCredentials(
@@ -645,6 +672,27 @@ class SmartCloudflareD1StorageService implements IStorageService {
         body: JSON.stringify({ identifier, password }),
       }
     );
+  }
+
+  async resetPasswordWithRecoveryCode(
+    identifier: string,
+    recoveryCode: string,
+    newPassword: string
+  ): Promise<
+    CloudSyncResult<{
+      ok: boolean;
+      recoveryCode: string;
+      user: UserProfile;
+    }>
+  > {
+    return this.apiRequest<{
+      ok: boolean;
+      recoveryCode: string;
+      user: UserProfile;
+    }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ identifier, recoveryCode, newPassword }),
+    });
   }
 
   async createDeviceLinkCode(

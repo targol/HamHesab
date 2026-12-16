@@ -80,6 +80,7 @@ import { NotificationCenterPopover } from './components/NotificationCenterPopove
 import { OfflineSyncQueueModal } from './components/OfflineSyncQueueModal';
 import { IOSInstallGuideModal } from './components/IOSInstallGuideModal';
 import { HelpCategoryId, HelpModal } from './components/HelpModal';
+import { ForcePasswordChangeModal } from './components/ForcePasswordChangeModal';
 import { DeveloperCredit } from './components/DeveloperCredit';
 import { UserAvatar } from './components/UserAvatar';
 import { usePWAInstall } from './hooks/usePWAInstall';
@@ -2759,6 +2760,20 @@ export default function App() {
         onToggleTheme={() => setIsDark((prev) => !prev)}
         onClose={() => setIsProfileModalOpen(false)}
         onSaveProfile={handleSaveUserProfile}
+        onSignOut={handleSignOutProfile}
+      />
+
+      {/* Mandatory Password Change Modal (when signed in using an admin-issued temporary password) */}
+      <ForcePasswordChangeModal
+        isOpen={!needsInitialOnboarding && Boolean(currentUser?.mustChangePassword)}
+        currentUser={currentUser || null}
+        onCompleted={(updatedUser) => {
+          const nextUsers = db.users.map((u) =>
+            u.userId === updatedUser.userId ? updatedUser : u
+          );
+          void persistDb({ ...db, users: nextUsers });
+          showToast('رمز عبور جدید با موفقیت ثبت شد.');
+        }}
         onSignOut={handleSignOutProfile}
       />
 

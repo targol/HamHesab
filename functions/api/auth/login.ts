@@ -40,6 +40,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
          c.identifier,
          c.password_hash,
          c.password_salt,
+         c.must_change_password,
          u.display_name,
          u.tag,
          u.avatar_color,
@@ -56,6 +57,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         identifier: string;
         password_hash: string;
         password_salt: string;
+        must_change_password?: number | null;
         display_name: string;
         tag: string;
         avatar_color: string;
@@ -97,6 +99,7 @@ export const onRequestPost: PagesFunction = async ({ request, env }) => {
         browserNotificationsEnabled: Boolean(row.browser_notifications_enabled),
         createdAt: row.created_at,
         loginIdentifier: row.identifier,
+        mustChangePassword: Boolean(row.must_change_password),
       },
     });
   } catch (err) {

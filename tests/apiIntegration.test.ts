@@ -12,8 +12,11 @@ import * as credentialsApi from '../functions/api/auth/credentials';
 import * as loginApi from '../functions/api/auth/login';
 import * as linkCodeApi from '../functions/api/auth/link-code';
 import * as redeemLinkApi from '../functions/api/auth/redeem-link';
+import * as resetPasswordApi from '../functions/api/auth/reset-password';
+import * as usersApi from '../functions/api/users';
 import * as adminStatsApi from '../functions/api/admin/stats';
 import * as adminResetApi from '../functions/api/admin/reset-db';
+import * as adminResetUserPasswordApi from '../functions/api/admin/reset-user-password';
 
 let db: InMemoryD1Database;
 
@@ -984,5 +987,349 @@ describe('API Integration — Admin Security & Full Database Reset', () => {
     );
     const afterStatsJson = (await afterStatsRes.json()) as { groups: { total: number } };
     assert.equal(afterStatsJson.groups.total, 0);
+  });
+});
+
+describe('API Integration — Password Recovery Codes & Admin Temporary Password Reset', () => {
+  it('migrates legacy user_credentials tables missing recovery columns without losing credentials', async () => {
+    db.exec(`
+      CREATE TABLE user_credentials (
+        user_id TEXT PRIMARY KEY,
+        identifier TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        password_salt TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      INSERT INTO user_credentials VALUES ('u-old', 'old@example.com', 'deadbeef', '00112233', '2025-01-01T00:00:00.000Z');
+    `);
+
+    resetD1SchemaCache();
+    await ensureD1Schema(db);
+
+    const cols = db.sqlite
+      .prepare('PRAGMA table_info(user_credentials)')
+      .all() as Array<{ name: string }>;
+    const colNames = new Set(cols.map((c) => c.name));
+    assert.equal(colNames.has('recovery_code_hash'), true);
+    assert.equal(colNames.has('recovery_code_salt'), true);
+    assert.equal(colNames.has('must_change_password'), true);
+
+    const row = db.sqlite
+      .prepare('SELECT identifier, must_change_password FROM user_credentials WHERE user_id = ?')
+      .get('u-old') as { identifier: string; must_change_password: number };
+    assert.equal(row.identifier, 'old@example.com');
+    assert.equal(row.must_change_password, 0);
+  });
+
+  it('issues single-use salted PBKDF2 recovery codes, rotates on reset, and blocks replay', async () => {
+    const user = {
+      userId: 'u-recovery-1',
+      displayName: 'مسعود',
+      tag: '4242',
+      avatarColor: '#0d9488',
+      createdAt: '2026-04-01T10:00:00.000Z',
+    };
+
+    const setRes = await credentialsApi.onRequestPost(
+      createPagesContext({
+        url: 'https://hamhesab.pages.dev/api/auth/credentials',
+        method: 'POST',
+        env: { DB: db },
+        body: {
+          user,
+          identifier: 'masoud@example.com',
+          password: 'InitialPassword1',
+        },
+      })
+    );
+    assert.equal(setRes.status, 200);
+    const setJson = (await setRes.json()) as {
+      ok: boolean;
+      loginIdentifier: string;
+      recoveryCode: string;
+      mustChangePassword: boolean;
+    };
+    assert.equal(setJson.ok, true);
+    assert.equal(setJson.mustChangePassword, false);
+    assert.match(setJson.recoveryCode, /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+
+    // Ensure plaintext recovery code is NEVER stored in D1
+    const rawRow = db.sqlite
+      .prepare('SELECT recovery_code_hash, recovery_code_salt FROM user_credentials WHERE user_id = ?')
+      .get(user.userId) as { recovery_code_hash: string; recovery_code_salt: string };
+    assert.ok(rawRow.recovery_code_hash && rawRow.recovery_code_hash.length === 64);
+    assert.notEqual(rawRow.recovery_code_hash, setJson.recoveryCode);
+    assert.notEqual(rawRow.recovery_code_hash, setJson.recoveryCode.replace(/-/g, ''));
+
+    // Wrong recovery code -> 401
+    const wrongCodeRes = await resetPasswordApi.onRequestPost(
+      createPagesContext({
+        url: 'https://hamhesab.pages.dev/api/auth/reset-password',
+        method: 'POST',
+        env: { DB: db },
+        body: {
+          identifier: 'masoud@example.com',
+          recoveryCode: 'AAAA-BBBB-CCCC',
+          newPassword: 'ResetPassword2',
+        },
+      })
+    );
+    assert.equal(wrongCodeRes.status, 401);
+
+    // Unknown identifier -> 401 (generic timing-safe rejection)
+    const unknownIdRes = await resetPasswordApi.onRequestPost(
+      createPagesContext({
+        url: 'https://hamhesab.pages.dev/api/auth/reset-password',
+        method: 'POST',
+        env: { DB: db },
+        body: {
+          identifier: 'nobody@example.com',
+          recoveryCode: setJson.recoveryCode,
+          newPassword: 'ResetPassword2',
+        },
+      })
+    );
+    assert.equal(unknownIdRes.status, 401);
+
+    // Valid recovery code (case & hyphen insensitive) resets password and rotates code
+    const resetRes = await resetPasswordApi.onRequestPost(
+      createPagesContext({
+        url: 'https://hamhesab.pages.dev/api/auth/reset-password',
+        method: 'POST',
+        env: { DB: db },
+        body: {
+          identifier: 'MASOUD@EXAMPLE.COM',
+          recoveryCode: setJson.recoveryCode.toLowerCase().replace(/-/g, ''),
+          newPassword: 'ResetPassword2',
+        },
+      })
+    );
+    assert.equal(resetRes.status, 200);
+    const resetJson = (await resetRes.json()) as {
+      ok: boolean;
+      recoveryCode: string;
+      user: { userId: string; mustChangePassword: boolean };
+    };
+    assert.equal(resetJson.ok, true);
+    assert.equal(resetJson.user.userId, user.userId);
+    assert.equal(resetJson.user.mustChangePassword, false);
+    assert.match(resetJson.recoveryCode, /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+    assert.notEqual(resetJson.recoveryCode, setJson.recoveryCode);
+
+    // Replaying the used recovery code MUST fail (401)
+    const replayRes = await resetPasswordApi.onRequestPost(
+      createPagesContext({
+        url: 'https://hamhesab.pages.dev/api/auth/reset-password',
+        method: 'POST',
+        env: { DB: db },
+        body: {
+          identifier: 'masoud@example.com',
+          recoveryCode: setJson.recoveryCode,
+          newPassword: 'AnotherPassword3',
+        },
+      })
+    );
+    assert.equal(replayRes.status, 401);
+
+    // Old password fails, new password succeeds
+    const oldLoginRes = await loginApi.onRequestPost(
+      createPagesContext({
+        url: 'https://hamhesab.pages.dev/api/auth/login',
+        method: 'POST',
+        env: { DB: db },
+        body: { identifier: 'masoud@example.com', password: 'InitialPassword1' },
+      })
+    );
+    assert.equal(oldLoginRes.status, 401);
+
+    const newLoginRes = await loginApi.onRequestPost(
+      createPagesContext({
+        url: 'https://hamhesab.pages.dev/api/auth/login',
+        method: 'POST',
+        env: { DB: db },
+        body: { identifier: 'masoud@example.com', password: 'ResetPassword2' },
+      })
+    );
+    assert.equal(newLoginRes.status, 200);
+  });
+
+  it('supports admin-issued temporary passwords with forced password change on first login', async () => {
+    const user = {
+      userId: 'u-admin-reset-1',
+      displayName: 'سارا',
+      tag: '5151',
+      avatarColor: '#2563eb',
+      createdAt: '2026-04-01T10:00:00.000Z',
+    };
+
+    const setRes = await credentialsApi.onRequestPost(
+      createPagesContext({
+        url: 'https://hamhesab.pages.dev/api/auth/credentials',
+        method: 'POST',
+        env: { DB: db },
+        body: {
+          user,
+          identifier: '09123456789',
+          password: 'OldUserPass99',
+        },
+      })
+    );
+    assert.equal(setRes.status, 200);
+
+    // Unauthorized admin call -> 401
+    const unauthRes = await adminResetUserPasswordApi.onRequestPost(
+      createPagesContext({
+        url: 'https://hamhesab.pages.dev/api/admin/reset-user-password',
+        method: 'POST',
+        env: { DB: db, ADMIN_PASSWORD: 'admin-master-secret' },
+        headers: { 'X-Admin-Password': 'wrong' },
+        body: { identifier: '09123456789' },
+      })
+    );
+    assert.equal(unauthRes.status, 401);
+
+    // Nonexistent identifier -> 404
+    const notFoundRes = await adminResetUserPasswordApi.onRequestPost(
+      createPagesContext({
+        url: 'https://hamhesab.pages.dev/api/admin/reset-user-password',
+        method: 'POST',
+        env: { DB: db, ADMIN_PASSWORD: 'admin-master-secret' },
+        headers: { 'X-Admin-Password': 'admin-master-secret' },
+        body: { identifier: '09999999999' },
+      })
+    );
+    assert.equal(notFoundRes.status, 404);
+
+    // Valid admin temporary password issuance (also normalizes Persian digits!)
+    const tempRes = await adminResetUserPasswordApi.onRequestPost(
+      createPagesContext({
+        url: 'https://hamhesab.pages.dev/api/admin/reset-user-password',
+        method: 'POST',
+        env: { DB: db, ADMIN_PASSWORD: 'admin-master-secret' },
+        headers: { 'X-Admin-Password': 'admin-master-secret' },
+        body: { identifier: '۰۹۱۲۳۴۵۶۷۸۹' },
+      })
+    );
+    assert.equal(tempRes.status, 200);
+    const tempJson = (await tempRes.json()) as {
+      ok: boolean;
+      identifier: string;
+      temporaryPassword: string;
+    };
+    assert.equal(tempJson.ok, true);
+    assert.equal(tempJson.identifier, '09123456789');
+    assert.match(tempJson.temporaryPassword, /^[A-Z0-9]{5}-[A-Z0-9]{5}$/);
+
+    // Old password no longer works
+    const oldLogin = await loginApi.onRequestPost(
+      createPagesContext({
+        url: 'https://hamhesab.pages.dev/api/auth/login',
+        method: 'POST',
+        env: { DB: db },
+        body: { identifier: '09123456789', password: 'OldUserPass99' },
+      })
+    );
+    assert.equal(oldLogin.status, 401);
+
+    // Login with temporary password succeeds AND sets mustChangePassword = true
+    const tempLogin = await loginApi.onRequestPost(
+      createPagesContext({
+        url: 'https://hamhesab.pages.dev/api/auth/login',
+        method: 'POST',
+        env: { DB: db },
+        body: {
+          identifier: '09123456789',
+          password: tempJson.temporaryPassword,
+        },
+      })
+    );
+    assert.equal(tempLogin.status, 200);
+    const tempLoginJson = (await tempLogin.json()) as {
+      ok: boolean;
+      user: { userId: string; mustChangePassword: boolean };
+    };
+    assert.equal(tempLoginJson.user.userId, user.userId);
+    assert.equal(tempLoginJson.user.mustChangePassword, true);
+
+    // GET /api/users also reports mustChangePassword = true (prevents reload bypass)
+    const userGetBefore = await usersApi.onRequestGet(
+      createPagesContext({
+        url: `https://hamhesab.pages.dev/api/users?userId=${user.userId}`,
+        env: { DB: db },
+      })
+    );
+    const userGetBeforeJson = (await userGetBefore.json()) as {
+      user: { mustChangePassword: boolean };
+    };
+    assert.equal(userGetBeforeJson.user.mustChangePassword, true);
+
+    // Reusing the exact same temporary password as new password is rejected (400)
+    const samePassRes = await credentialsApi.onRequestPost(
+      createPagesContext({
+        url: 'https://hamhesab.pages.dev/api/auth/credentials',
+        method: 'POST',
+        env: { DB: db },
+        body: {
+          user,
+          identifier: '09123456789',
+          currentPassword: tempJson.temporaryPassword,
+          password: tempJson.temporaryPassword,
+        },
+      })
+    );
+    assert.equal(samePassRes.status, 400);
+
+    // Setting a new permanent password clears mustChangePassword and issues a fresh recovery code
+    const changeRes = await credentialsApi.onRequestPost(
+      createPagesContext({
+        url: 'https://hamhesab.pages.dev/api/auth/credentials',
+        method: 'POST',
+        env: { DB: db },
+        body: {
+          user,
+          identifier: '09123456789',
+          currentPassword: tempJson.temporaryPassword,
+          password: 'FreshPermanentPass2026',
+        },
+      })
+    );
+    assert.equal(changeRes.status, 200);
+    const changeJson = (await changeRes.json()) as {
+      ok: boolean;
+      mustChangePassword: boolean;
+      recoveryCode: string;
+    };
+    assert.equal(changeJson.ok, true);
+    assert.equal(changeJson.mustChangePassword, false);
+    assert.match(changeJson.recoveryCode, /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+
+    // Subsequent login & GET /api/users return mustChangePassword = false
+    const finalLogin = await loginApi.onRequestPost(
+      createPagesContext({
+        url: 'https://hamhesab.pages.dev/api/auth/login',
+        method: 'POST',
+        env: { DB: db },
+        body: {
+          identifier: '09123456789',
+          password: 'FreshPermanentPass2026',
+        },
+      })
+    );
+    assert.equal(finalLogin.status, 200);
+    const finalLoginJson = (await finalLogin.json()) as {
+      user: { mustChangePassword: boolean };
+    };
+    assert.equal(finalLoginJson.user.mustChangePassword, false);
+
+    const userGetAfter = await usersApi.onRequestGet(
+      createPagesContext({
+        url: `https://hamhesab.pages.dev/api/users?userId=${user.userId}`,
+        env: { DB: db },
+      })
+    );
+    const userGetAfterJson = (await userGetAfter.json()) as {
+      user: { mustChangePassword: boolean };
+    };
+    assert.equal(userGetAfterJson.user.mustChangePassword, false);
   });
 });
